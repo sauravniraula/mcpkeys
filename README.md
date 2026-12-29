@@ -18,6 +18,8 @@ mcpkeys app
 
 The desktop app can create or unlock the vault, manage groups, search all secrets, add, edit, move and delete them, and connect AI agents. It follows the light or dark appearance of your system unless you choose one under Settings.
 
+On macOS, turn on **Always running** under Settings to open MCPKeys at login and keep it in the menu bar when you close the window, so connected apps can reach it. The vault stays open while the app runs in the background; lock it from the menu bar. MCPKeys always starts locked, so unlock it once after each login.
+
 ### Desktop View
 
 ![MCPKeys desktop app showing groups, secrets, and the editor](desktop-view.png)

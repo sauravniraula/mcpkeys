@@ -20,7 +20,11 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Commands {
     /// Open the desktop application.
-    App,
+    App {
+        /// Start without a window. Used when opening at login.
+        #[arg(long, hide = true)]
+        background: bool,
+    },
     /// Unlock the vault for terminal commands.
     Login {
         /// Read the password from an environment variable instead of prompting.
@@ -130,7 +134,7 @@ pub fn run(command: Commands, group: Option<String>) -> Result<()> {
         ));
     }
     match command {
-        Commands::App => app::run(),
+        Commands::App { background } => app::run(background),
         Commands::Login { password_env } => login(group, password_env),
         Commands::Logout => logout(),
         Commands::Status => status(),

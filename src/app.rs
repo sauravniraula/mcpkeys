@@ -1,5 +1,7 @@
 //! Tauri desktop app. The web UI in `ui/` sends every action through
 //! [`vault_request`]; the unlocked vault and file paths stay on the Rust side.
+#[cfg(target_os = "macos")]
+use crate::background;
 use crate::biometric;
 use crate::connections::{check_permissions, expiry_after, Permissions};
 use crate::mcp::{McpServer, DEFAULT_PORT};
@@ -10,6 +12,8 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+#[cfg(target_os = "macos")]
+use tauri::AppHandle;
 use tauri::{
     Manager, RunEvent, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
@@ -45,6 +49,8 @@ struct Settings {
     appearance: Appearance,
     /// The user answered "Not now" to the Touch ID offer.
     touch_id_declined: bool,
+    /// Set while "Always running" is on: the program its login item starts.
+    always_running: Option<String>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -86,6 +92,9 @@ enum VaultRequest {
         appearance: Appearance,
     },
     SetMcpServer {
+        enabled: bool,
+    },
+    SetAlwaysRunning {
         enabled: bool,
     },
     Lock,
@@ -163,46 +172,97 @@ enum Lasts {
     Days(u32),
 }
 
-pub fn run() -> Result<()> {
+/// `at_login` starts without a window, for "Always running".
+pub fn run(at_login: bool) -> Result<()> {
     let window_size = load_window_size().unwrap_or(DEFAULT_WINDOW_SIZE);
     let state = AppState::new(VaultStore::new()?, window_size, DEFAULT_PORT);
     let theme = lock(&state.settings).appearance.theme();
+    let context = tauri::generate_context!();
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = background::plugins(builder, &context.config().identifier)
+        .activate_ignoring_other_apps(!at_login);
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .manage(state)
         .invoke_handler(tauri::generate_handler![vault_request, choose_file])
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            if at_login {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title(APP_TITLE)
                 .inner_size(window_size[0], window_size[1])
                 .min_inner_size(MIN_WINDOW_SIZE[0], MIN_WINDOW_SIZE[1])
                 .incognito(true)
                 .theme(theme)
+                .visible(!at_login)
                 .build()?;
+            #[cfg(target_os = "macos")]
+            restore_always_running(app.handle(), at_login);
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::Resized(size) = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::Resized(size) => {
                 let size = size.to_logical::<f64>(window.scale_factor().unwrap_or(1.0));
                 if size.width > 0.0 && size.height > 0.0 {
                     *lock(&window.state::<AppState>().window_size) =
                         clamp_window_size([size.width.round(), size.height.round()]);
                 }
             }
+            #[cfg(target_os = "macos")]
+            WindowEvent::CloseRequested { api, .. } if background::is_on(window.app_handle()) => {
+                api.prevent_close();
+                background::hide(window.app_handle());
+            }
+            _ => {}
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .context("failed to launch desktop app")?;
 
-    app.run(|app, event| {
-        if let RunEvent::Exit = event {
+    app.run(|app, event| match event {
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => background::show(app),
+        RunEvent::Exit => {
             let size = *lock(&app.state::<AppState>().window_size);
             if let Err(err) = save_window_size(size) {
                 eprintln!("Failed to save window size: {err}");
             }
         }
+        _ => {}
     });
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn restore_always_running(app: &AppHandle, at_login: bool) {
+    let state = app.state::<AppState>();
+    let registered = lock(&state.settings).always_running.clone();
+    match registered {
+        Some(registered) => {
+            if let Some(program) = background::restore(app, &registered) {
+                let _ = state.change_settings(|settings| settings.always_running = Some(program));
+            }
+        }
+        None if at_login => {
+            // A login item left over from before the option was turned off.
+            let _ = background::turn_off(app);
+            app.exit(0);
+        }
+        None => {}
+    }
+}
+
+/// Lock from the menu bar, where the page does not know about it.
+#[cfg(target_os = "macos")]
+pub fn lock_from_menu(app: &AppHandle) {
+    app.state::<AppState>().lock_vault();
+    // Reloading drops every secret held by the page.
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.reload();
+    }
 }
 
 /// Runs off the main thread: key derivation is slow and Touch ID blocks.
@@ -212,9 +272,22 @@ fn vault_request(
     state: tauri::State<'_, AppState>,
     request: VaultRequest,
 ) -> Result<Value, String> {
-    if let VaultRequest::SetAppearance { appearance } = request {
+    match request {
         // Also applies to the title bar and native dialogs.
-        let _ = window.set_theme(appearance.theme());
+        VaultRequest::SetAppearance { appearance } => {
+            let _ = window.set_theme(appearance.theme());
+        }
+        #[cfg(target_os = "macos")]
+        VaultRequest::SetAlwaysRunning { enabled } => {
+            let app = window.app_handle();
+            if enabled {
+                background::turn_on(app)
+            } else {
+                background::turn_off(app)
+            }
+            .map_err(|err| err.to_string())?;
+        }
+        _ => {}
     }
     state.handle(request).map_err(|err| err.to_string())
 }
@@ -390,6 +463,13 @@ impl AppState {
                     *lock(&self.server_error) = None;
                 }
             }
+            #[cfg(target_os = "macos")]
+            Request::SetAlwaysRunning { enabled } => {
+                let program = enabled.then(background::program).transpose()?;
+                self.change_settings(|settings| settings.always_running = program)?;
+            }
+            #[cfg(not(target_os = "macos"))]
+            Request::SetAlwaysRunning { .. } => bail!("This is only available on macOS."),
             Request::Lock => self.lock_vault(),
             Request::SwitchGroup { name } => self.update(|vault| vault.switch_group(&name))?,
             Request::CreateGroup { name } => self.update(|vault| vault.create_group(&name))?,
@@ -536,6 +616,7 @@ impl AppState {
             "touch_id": touch_id,
             "touch_id_declined": settings.touch_id_declined,
             "appearance": settings.appearance,
+            "always_running": settings.always_running.is_some(),
             "server": {
                 "on": lock(&self.server).is_some(),
                 "error": lock(&self.server_error).clone(),
