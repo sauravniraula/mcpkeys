@@ -1,11 +1,12 @@
 use crate::crypto::{decode, encode};
-use crate::storage::{UnlockedVault, VaultData};
+#[cfg(test)]
+use crate::storage::UnlockedVault;
+use crate::storage::VaultData;
 use anyhow::{anyhow, Context, Result};
 use base64::Engine;
-use jsonwebtoken::{
-    decode as jwt_decode, encode as jwt_encode, Algorithm, DecodingKey, EncodingKey, Header,
-    Validation,
-};
+use jsonwebtoken::{decode as jwt_decode, Algorithm, DecodingKey, Validation};
+#[cfg(test)]
+use jsonwebtoken::{encode as jwt_encode, EncodingKey, Header};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -55,31 +56,7 @@ pub fn new_id() -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
-pub fn validate(
-    name: &str,
-    permissions: &BTreeMap<String, Access>,
-    expires_at: Option<i64>,
-    data: &VaultData,
-) -> Result<()> {
-    if name.trim().is_empty() {
-        return Err(anyhow!("API key name cannot be empty"));
-    }
-    if permissions.is_empty() {
-        return Err(anyhow!("select at least one group"));
-    }
-    for group in permissions.keys() {
-        if !data.groups.contains_key(group) {
-            return Err(anyhow!("group '{group}' does not exist"));
-        }
-    }
-    if let Some(expiry) = expires_at {
-        if expiry <= now()? {
-            return Err(anyhow!("expiry must be in the future"));
-        }
-    }
-    Ok(())
-}
-
+#[cfg(test)]
 pub fn issue(record: &ApiKey, secret: &str) -> Result<String> {
     let key = decode(secret, "API signing key")?;
     let claims = Claims {
@@ -128,6 +105,7 @@ pub fn authenticate_data(token: &str, data: &VaultData) -> Result<ApiKey> {
     Ok(record.clone())
 }
 
+#[cfg(test)]
 pub fn authenticate(token: &str, vault: &UnlockedVault) -> Result<ApiKey> {
     authenticate_data(token, vault.data())
 }

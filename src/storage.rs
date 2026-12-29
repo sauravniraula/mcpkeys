@@ -1,4 +1,7 @@
-use crate::api_keys::{self, Access, ApiKey};
+#[cfg(test)]
+use crate::api_keys::Access;
+use crate::api_keys::{self, ApiKey};
+use crate::connections::Connection;
 use crate::crypto::{
     decode, decrypt_json, derive_key, encode, encrypt_json, random_salt, VaultKey,
 };
@@ -11,9 +14,11 @@ use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 const APP_DIR: &str = "rust_keystore";
 const VAULT_FILE: &str = "vault.json";
+const BIOMETRIC_FILE: &str = "biometric.json";
 const LEGACY_FILE: &str = "keyvalues";
 const DEFAULT_GROUP: &str = "default";
 const ENVELOPE_VERSION: u8 = 1;
@@ -28,6 +33,9 @@ pub struct VaultData {
     pub api_keys: BTreeMap<String, ApiKey>,
     #[serde(default)]
     pub api_signing_key: Option<String>,
+    /// Apps that signed in to the MCP server through OAuth.
+    #[serde(default)]
+    pub connections: BTreeMap<String, Connection>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -72,6 +80,7 @@ impl Default for VaultData {
             groups,
             api_keys: BTreeMap::new(),
             api_signing_key: None,
+            connections: BTreeMap::new(),
         }
     }
 }
@@ -94,6 +103,15 @@ impl VaultStore {
         let mut path = self.path.clone();
         path.set_file_name(LEGACY_FILE);
         path
+    }
+
+    pub fn biometric_path(&self) -> PathBuf {
+        self.sibling(BIOMETRIC_FILE)
+    }
+
+    /// A file next to the vault.
+    pub fn sibling(&self, name: &str) -> PathBuf {
+        self.path.with_file_name(name)
     }
 
     pub fn exists(&self) -> bool {
@@ -190,6 +208,44 @@ impl Clone for VaultStore {
     }
 }
 
+/// A vault that was unlocked once and stays open. Every use reads the current
+/// file, so the desktop app and the MCP server see each other's changes.
+#[derive(Clone)]
+pub struct LiveVault {
+    store: VaultStore,
+    key: Arc<Mutex<VaultKey>>,
+    writes: Arc<Mutex<()>>,
+}
+
+impl LiveVault {
+    pub fn new(vault: &UnlockedVault) -> Self {
+        Self {
+            store: vault.store.clone(),
+            key: Arc::new(Mutex::new(vault.key)),
+            writes: Arc::default(),
+        }
+    }
+
+    pub fn store(&self) -> &VaultStore {
+        &self.store
+    }
+
+    pub fn read(&self) -> Result<UnlockedVault> {
+        let key = *self.key.lock().unwrap_or_else(PoisonError::into_inner);
+        self.store.unlock_with_key(key)
+    }
+
+    /// Change the vault. Changes from this process wait for each other.
+    pub fn update<T>(&self, change: impl FnOnce(&mut UnlockedVault) -> Result<T>) -> Result<T> {
+        let _guard = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut vault = self.read()?;
+        let result = change(&mut vault);
+        // Follow a password change.
+        *self.key.lock().unwrap_or_else(PoisonError::into_inner) = vault.key;
+        result
+    }
+}
+
 impl UnlockedVault {
     pub fn data(&self) -> &VaultData {
         &self.data
@@ -241,9 +297,7 @@ impl UnlockedVault {
             None
         };
         if disk_nonce != self.last_saved_nonce.get() {
-            return Err(anyhow!(
-                "vault changed on disk; log out and unlock again before saving"
-            ));
+            return Err(anyhow!("vault changed on disk; try again"));
         }
         let envelope = encrypted_envelope(&self.data, &self.key, &self.salt)?;
         let content =
@@ -308,8 +362,10 @@ impl UnlockedVault {
             return Err(anyhow!("password cannot be empty"));
         }
 
-        let data = read_vault_data_from_path(path, password)?;
+        let mut data = read_vault_data_from_path(path, password)?;
         validate_imported_data(&data)?;
+        // Access was given to the groups that are being replaced.
+        data.connections.clear();
         let previous_data = self.data.clone();
 
         self.data = data;
@@ -378,6 +434,13 @@ impl UnlockedVault {
         if self.data.active_group == old_group {
             self.data.active_group = new_group.to_string();
         }
+        // Connected apps keep the same secrets under the new name. API keys
+        // cannot, because their tokens contain the old one.
+        for connection in self.data.connections.values_mut() {
+            if let Some(access) = connection.permissions.remove(old_group) {
+                connection.permissions.insert(new_group.to_string(), access);
+            }
+        }
         self.revoke_group_scope(old_group);
         self.persist_or_restore(previous)
     }
@@ -408,6 +471,9 @@ impl UnlockedVault {
         for key in self.data.api_keys.values_mut() {
             key.permissions.remove(group);
         }
+        for connection in self.data.connections.values_mut() {
+            connection.permissions.remove(group);
+        }
     }
 
     pub fn set(&mut self, key: &str, value: &str) -> Result<()> {
@@ -419,21 +485,36 @@ impl UnlockedVault {
         self.persist_or_restore(previous)
     }
 
-    pub fn rename_secret(&mut self, old_key: &str, new_key: &str, value: &str) -> Result<()> {
+    pub fn add_secret(&mut self, group: &str, key: &str, value: &str) -> Result<()> {
+        if self.get_in_group(group, key)?.is_some() {
+            return Err(anyhow!("'{key}' already exists in {group}"));
+        }
+        self.set_in_group(group, key, value)
+    }
+
+    /// Change a secret's value, and optionally its name or group.
+    pub fn update_secret(
+        &mut self,
+        (group, key): (&str, &str),
+        (new_group, new_key): (&str, &str),
+        value: &str,
+    ) -> Result<()> {
         validate_name(new_key)?;
-        if old_key != new_key && self.active_group_ref()?.secrets.contains_key(new_key) {
-            return Err(anyhow!("secret '{new_key}' already exists"));
+        if self.get_in_group(group, key)?.is_none() {
+            return Err(anyhow!("secret '{key}' does not exist"));
+        }
+        let moved = (group, key) != (new_group, new_key);
+        if self.get_in_group(new_group, new_key)?.is_some() && moved {
+            return Err(anyhow!("'{new_key}' already exists in {new_group}"));
         }
 
         let previous = self.data.clone();
-        let group = self.active_group_mut()?;
-        if old_key != new_key {
-            group
-                .secrets
-                .remove(old_key)
-                .ok_or_else(|| anyhow!("secret '{old_key}' does not exist"))?;
+        if let Some(group) = self.data.groups.get_mut(group) {
+            group.secrets.remove(key);
         }
-        group.secrets.insert(new_key.to_string(), value.to_string());
+        if let Some(group) = self.data.groups.get_mut(new_group) {
+            group.secrets.insert(new_key.to_string(), value.to_string());
+        }
         self.persist_or_restore(previous)
     }
 
@@ -489,13 +570,14 @@ impl UnlockedVault {
         Ok(removed)
     }
 
+    /// API keys were replaced by connections. Existing ones keep working.
+    #[cfg(test)]
     pub fn create_api_key(
         &mut self,
         name: &str,
         permissions: BTreeMap<String, Access>,
         expires_at: Option<i64>,
     ) -> Result<(String, String)> {
-        api_keys::validate(name, &permissions, expires_at, &self.data)?;
         let id = api_keys::new_id();
         let record = ApiKey {
             id: id.clone(),
@@ -519,39 +601,51 @@ impl UnlockedVault {
         Ok((id, token))
     }
 
-    pub fn edit_api_key(
+    pub fn signing_key(&mut self) -> Result<String> {
+        if let Some(key) = &self.data.api_signing_key {
+            return Ok(key.clone());
+        }
+        let key = api_keys::new_secret();
+        let previous = self.data.clone();
+        self.data.api_signing_key = Some(key.clone());
+        self.persist_or_restore(previous)?;
+        Ok(key)
+    }
+
+    /// Save a connection. An app that signs in again replaces its old one.
+    pub fn add_connection(&mut self, connection: Connection) -> Result<()> {
+        let previous = self.data.clone();
+        let client = connection.client_hash.clone();
+        self.data
+            .connections
+            .retain(|_, other| other.client_hash != client);
+        self.data
+            .connections
+            .insert(connection.id.clone(), connection);
+        self.persist_or_restore(previous)
+    }
+
+    pub fn change_connection(
         &mut self,
-        old_id: &str,
-        name: &str,
-        permissions: BTreeMap<String, Access>,
-        expires_at: Option<i64>,
-    ) -> Result<(String, String)> {
-        api_keys::validate(name, &permissions, expires_at, &self.data)?;
-        if !self.data.api_keys.contains_key(old_id) {
-            return Err(anyhow!("API key not found"));
-        }
-        let id = api_keys::new_id();
-        let record = ApiKey {
-            id: id.clone(),
-            name: name.trim().to_string(),
-            permissions,
-            expires_at,
-        };
-        let token = api_keys::issue(
-            &record,
+        id: &str,
+        change: impl FnOnce(&mut Connection),
+    ) -> Result<()> {
+        let previous = self.data.clone();
+        change(
             self.data
-                .api_signing_key
-                .as_deref()
-                .ok_or_else(|| anyhow!("API signing key missing"))?,
-        )?;
-        let previous = self.data.api_keys.remove(old_id).unwrap();
-        self.data.api_keys.insert(id.clone(), record);
-        if let Err(err) = self.save() {
-            self.data.api_keys.remove(&id);
-            self.data.api_keys.insert(old_id.to_string(), previous);
-            return Err(err);
+                .connections
+                .get_mut(id)
+                .ok_or_else(|| anyhow!("this app is no longer connected"))?,
+        );
+        self.persist_or_restore(previous)
+    }
+
+    pub fn remove_connection(&mut self, id: &str) -> Result<()> {
+        let previous = self.data.clone();
+        if self.data.connections.remove(id).is_none() {
+            return Err(anyhow!("this app is no longer connected"));
         }
-        Ok((id, token))
+        self.persist_or_restore(previous)
     }
 
     pub fn delete_api_key(&mut self, id: &str) -> Result<()> {
@@ -664,6 +758,34 @@ fn validate_name(name: &str) -> Result<()> {
         return Err(anyhow!("name cannot contain path separators"));
     }
     Ok(())
+}
+
+/// Atomically replace a file that only the current user can read.
+pub fn write_private_file(path: &Path, content: &[u8]) -> Result<()> {
+    ensure_parent_dir(path, "failed to create config directory")?;
+    let temp_path = path.with_extension(format!("{}.tmp", api_keys::new_id()));
+    let result = (|| -> Result<()> {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options
+            .open(&temp_path)
+            .context("failed to create temporary file")?;
+        set_private_file_permissions(&temp_path)?;
+        file.write_all(content).context("failed to write file")?;
+        file.sync_all().context("failed to sync file")?;
+        fs::rename(&temp_path, path).context("failed to replace file")?;
+        #[cfg(unix)]
+        fs::File::open(path.parent().unwrap())
+            .and_then(|parent| parent.sync_all())
+            .context("failed to sync directory")?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
 }
 
 #[cfg(unix)]
@@ -822,7 +944,7 @@ mod tests {
     }
 
     #[test]
-    fn api_key_creation_edit_and_deletion_enforce_current_permissions() {
+    fn api_keys_work_until_they_are_deleted() {
         let store = VaultStore {
             path: std::env::temp_dir().join(format!("ks-api-test-{}.json", api_keys::new_id())),
         };
@@ -834,19 +956,8 @@ mod tests {
             Access::ReadOnly
         );
 
-        let write = [("default".to_string(), Access::ReadWrite)].into();
-        let (new_id, rotated) = vault.edit_api_key(&id, "client", write, None).unwrap();
-        assert_ne!(id, new_id);
+        vault.delete_api_key(&id).unwrap();
         assert!(api_keys::authenticate(&token, &vault).is_err());
-        assert_eq!(
-            api_keys::authenticate(&rotated, &vault)
-                .unwrap()
-                .permissions["default"],
-            Access::ReadWrite
-        );
-
-        vault.delete_api_key(&new_id).unwrap();
-        assert!(api_keys::authenticate(&rotated, &vault).is_err());
         fs::remove_file(&store.path).unwrap();
     }
 
@@ -863,6 +974,31 @@ mod tests {
         assert_eq!(vault.active_group(), "default");
         assert!(vault.delete_in_group("work", "KEY").unwrap());
         assert!(vault.get_in_group("work", "KEY").unwrap().is_none());
+        fs::remove_file(&store.path).unwrap();
+    }
+
+    #[test]
+    fn secrets_can_be_moved_but_never_replace_another_one() {
+        let store = VaultStore {
+            path: std::env::temp_dir().join(format!("ks-move-test-{}.json", api_keys::new_id())),
+        };
+        let mut vault = store.create("test-only-password").unwrap();
+        vault.create_group("work").unwrap();
+        vault.add_secret("default", "A", "1").unwrap();
+        vault.add_secret("work", "B", "2").unwrap();
+        assert!(vault.add_secret("work", "B", "3").is_err());
+        assert!(vault
+            .update_secret(("default", "A"), ("work", "B"), "3")
+            .is_err());
+        vault
+            .update_secret(("default", "A"), ("work", "C"), "3")
+            .unwrap();
+        vault
+            .update_secret(("work", "B"), ("work", "B"), "4")
+            .unwrap();
+        assert!(vault.get_in_group("default", "A").unwrap().is_none());
+        assert_eq!(vault.get_in_group("work", "C").unwrap(), Some("3"));
+        assert_eq!(vault.get_in_group("work", "B").unwrap(), Some("4"));
         fs::remove_file(&store.path).unwrap();
     }
 }

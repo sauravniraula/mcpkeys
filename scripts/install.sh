@@ -135,7 +135,7 @@ install_macos() {
     <key>CFBundleSignature</key>
     <string>KS00</string>
     <key>LSMinimumSystemVersion</key>
-    <string>10.13</string>
+    <string>11.0</string>
 </dict>
 </plist>
 EOF_PLIST

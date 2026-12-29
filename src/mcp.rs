@@ -1,14 +1,19 @@
 //! Local, stateless MCP endpoint. A token is validated against the current vault
 //! on *every HTTP request*, not merely on initialize or on a tool call.
-use crate::api_keys::{self, Access, ApiKey};
-use crate::crypto::VaultKey;
-use crate::storage::{UnlockedVault, VaultStore};
+use crate::api_keys::{now, Access};
+use crate::biometric;
+use crate::connections::{authenticate, Caller, Permissions};
+use crate::oauth::{self, base_url, ConnectRequest};
+use crate::storage::{LiveVault, UnlockedVault, VaultStore};
 use anyhow::{Context, Result};
 use axum::{
     body::Body,
-    http::{header::AUTHORIZATION, HeaderMap, Request, StatusCode},
+    http::{
+        header::{AUTHORIZATION, HOST, WWW_AUTHENTICATE},
+        HeaderMap, Request, StatusCode,
+    },
     middleware::{self, Next},
-    response::Response,
+    response::{IntoResponse, Response},
     Router,
 };
 use rmcp::schemars;
@@ -24,7 +29,15 @@ use rmcp::{
     },
     ErrorData, ServerHandler,
 };
-use std::{collections::BTreeMap, net::Ipv4Addr, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    net::Ipv4Addr,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
+
+pub const DEFAULT_PORT: u16 = 8765;
+/// How precisely the vault remembers when an app was last seen.
+const LAST_USED_SECONDS: i64 = 60;
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
     let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
@@ -36,13 +49,13 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
     }
 }
 
-fn allowed(permissions: &BTreeMap<String, Access>, group: &str, write: bool) -> bool {
+fn allowed(permissions: &Permissions, group: &str, write: bool) -> bool {
     matches!(permissions.get(group), Some(Access::ReadWrite))
         || (!write && matches!(permissions.get(group), Some(Access::ReadOnly)))
 }
 
 fn visible_groups<'a>(
-    permissions: &BTreeMap<String, Access>,
+    permissions: &Permissions,
     names: impl Iterator<Item = &'a str>,
 ) -> Vec<&'a str> {
     names
@@ -50,34 +63,96 @@ fn visible_groups<'a>(
         .collect()
 }
 
+/// Called with a line about apps that ask for access or connect.
+pub type Notify = Arc<dyn Fn(&str) + Send + Sync>;
+
 #[derive(Clone)]
-struct State {
-    key: VaultKey,
-    // Keep in-process writes from clobbering each other while each request reloads the vault.
-    writes: Arc<tokio::sync::Mutex<()>>,
+pub struct ServerState {
+    pub vault: LiveVault,
+    pub notify: Notify,
+    /// Held while the user answers one request.
+    pub approving: Arc<tokio::sync::Mutex<()>>,
+    requests: Arc<Mutex<BTreeMap<String, ConnectRequest>>>,
 }
 
-fn authenticate_request(headers: &HeaderMap, state: &State) -> Result<(UnlockedVault, ApiKey)> {
+impl ServerState {
+    pub fn new(vault: LiveVault, notify: Notify) -> Self {
+        Self {
+            vault,
+            notify,
+            approving: Arc::default(),
+            requests: Arc::default(),
+        }
+    }
+
+    pub fn requests(&self) -> MutexGuard<'_, BTreeMap<String, ConnectRequest>> {
+        self.requests.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn authenticate_request(
+    headers: &HeaderMap,
+    state: &ServerState,
+) -> Result<(UnlockedVault, Caller)> {
     let token = bearer(headers).context("missing bearer token")?;
-    let vault = VaultStore::new()?.unlock_with_key(state.key)?;
-    let api_key = api_keys::authenticate(token, &vault)?;
-    Ok((vault, api_key))
+    let vault = state.vault.read()?;
+    let caller = authenticate(token, vault.data())?;
+    Ok((vault, caller))
 }
 
 async fn require_bearer(
-    axum::extract::State(state): axum::extract::State<State>,
+    axum::extract::State(state): axum::extract::State<ServerState>,
     request: Request<Body>,
     next: Next,
-) -> Result<Response, StatusCode> {
+) -> Response {
     // Fail closed for *all* requests including initialize, notifications, GET,
     // and tools/list. Never include the token or vault error in an HTTP response.
-    authenticate_request(request.headers(), &state).map_err(|_| StatusCode::UNAUTHORIZED)?;
-    Ok(next.run(request).await)
+    let Ok((_, caller)) = authenticate_request(request.headers(), &state) else {
+        let challenge = format!(
+            "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",
+            base_url(request.headers())
+        );
+        return (StatusCode::UNAUTHORIZED, [(WWW_AUTHENTICATE, challenge)]).into_response();
+    };
+    remember_use(&state, &caller);
+    next.run(request).await
+}
+
+/// Failing to save this must not fail the request.
+fn remember_use(state: &ServerState, caller: &Caller) {
+    let (Some(connection), Ok(now)) = (&caller.connection, now()) else {
+        return;
+    };
+    if connection
+        .last_used_at
+        .is_none_or(|used| now - used >= LAST_USED_SECONDS)
+    {
+        let _ = state.vault.update(|vault| {
+            vault.change_connection(&connection.id, |saved| saved.last_used_at = Some(now))
+        });
+    }
+}
+
+/// A website could point its own name at 127.0.0.1 to reach this server.
+async fn require_local_host(request: Request<Body>, next: Next) -> Response {
+    let local = match request.headers().get(HOST).map(|host| host.to_str()) {
+        None => true,
+        Some(Ok(host)) => {
+            let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+            matches!(name, "127.0.0.1" | "localhost")
+        }
+        Some(Err(_)) => false,
+    };
+    if local {
+        next.run(request).await
+    } else {
+        StatusCode::FORBIDDEN.into_response()
+    }
 }
 
 #[derive(Clone)]
 struct VaultTools {
-    state: State,
+    state: ServerState,
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -113,25 +188,43 @@ fn tool_error(message: &'static str) -> ErrorData {
 }
 
 impl VaultTools {
-    fn new(state: State) -> Self {
+    fn new(state: ServerState) -> Self {
         Self { state }
     }
 
-    fn vault_and_key(
+    fn vault_and_caller(
         &self,
         parts: &axum::http::request::Parts,
-    ) -> Result<(UnlockedVault, ApiKey), ErrorData> {
+    ) -> Result<(UnlockedVault, Caller), ErrorData> {
         authenticate_request(&parts.headers, &self.state).map_err(|_| tool_error("Unauthorized"))
+    }
+
+    /// Access is checked again on the vault that gets saved, because it may
+    /// have been removed while this change waited for another one.
+    fn change<T>(
+        &self,
+        parts: &axum::http::request::Parts,
+        group: &str,
+        change: impl FnOnce(&mut UnlockedVault) -> Result<T>,
+    ) -> Result<T> {
+        let token = bearer(&parts.headers).context("missing bearer token")?;
+        self.state.vault.update(|vault| {
+            let caller = authenticate(token, vault.data())?;
+            if !allowed(&caller.permissions, group, true) {
+                anyhow::bail!("group access denied");
+            }
+            change(vault)
+        })
     }
 
     fn checked_group<'a>(
         &self,
         vault: &'a UnlockedVault,
-        key: &ApiKey,
+        caller: &Caller,
         group: &str,
         write: bool,
     ) -> Result<&'a crate::storage::Group, ErrorData> {
-        if !allowed(&key.permissions, group, write) {
+        if !allowed(&caller.permissions, group, write) {
             return Err(tool_error("Group access denied"));
         }
         vault
@@ -144,14 +237,14 @@ impl VaultTools {
 
 #[tool_router]
 impl VaultTools {
-    #[tool(description = "List groups visible to this API key (no secret values)")]
+    #[tool(description = "List groups this app may use (no secret values)")]
     fn list_groups(
         &self,
         Extension(parts): Extension<axum::http::request::Parts>,
     ) -> Result<CallToolResult, ErrorData> {
-        let (vault, key) = self.vault_and_key(&parts)?;
+        let (vault, caller) = self.vault_and_caller(&parts)?;
         let groups = visible_groups(
-            &key.permissions,
+            &caller.permissions,
             vault.data().groups.keys().map(String::as_str),
         );
         Ok(result(
@@ -165,8 +258,8 @@ impl VaultTools {
         Parameters(args): Parameters<GroupArg>,
         Extension(parts): Extension<axum::http::request::Parts>,
     ) -> Result<CallToolResult, ErrorData> {
-        let (vault, key) = self.vault_and_key(&parts)?;
-        let group = self.checked_group(&vault, &key, &args.group, false)?;
+        let (vault, caller) = self.vault_and_caller(&parts)?;
+        let group = self.checked_group(&vault, &caller, &args.group, false)?;
         let keys: Vec<&str> = group.secrets.keys().map(String::as_str).collect();
         Ok(result(
             serde_json::to_string(&keys).map_err(|_| tool_error("Serialization failed"))?,
@@ -181,8 +274,8 @@ impl VaultTools {
         Parameters(args): Parameters<SearchArg>,
         Extension(parts): Extension<axum::http::request::Parts>,
     ) -> Result<CallToolResult, ErrorData> {
-        let (vault, key) = self.vault_and_key(&parts)?;
-        let group = self.checked_group(&vault, &key, &args.group, false)?;
+        let (vault, caller) = self.vault_and_caller(&parts)?;
+        let group = self.checked_group(&vault, &caller, &args.group, false)?;
         let query = args.query.to_lowercase();
         let keys: Vec<&str> = group
             .secrets
@@ -201,8 +294,8 @@ impl VaultTools {
         Parameters(args): Parameters<SecretArg>,
         Extension(parts): Extension<axum::http::request::Parts>,
     ) -> Result<CallToolResult, ErrorData> {
-        let (vault, key) = self.vault_and_key(&parts)?;
-        self.checked_group(&vault, &key, &args.group, false)?;
+        let (vault, caller) = self.vault_and_caller(&parts)?;
+        self.checked_group(&vault, &caller, &args.group, false)?;
         let value = vault
             .get_in_group(&args.group, &args.key)
             .map_err(|_| tool_error("Cannot read secret"))?
@@ -211,31 +304,32 @@ impl VaultTools {
     }
 
     #[tool(description = "Set a secret in a group with read-write permission")]
-    async fn set_secret(
+    fn set_secret(
         &self,
         Parameters(args): Parameters<SetArg>,
         Extension(parts): Extension<axum::http::request::Parts>,
     ) -> Result<CallToolResult, ErrorData> {
-        let _guard = self.state.writes.lock().await;
-        let (mut vault, key) = self.vault_and_key(&parts)?;
-        self.checked_group(&vault, &key, &args.group, true)?;
-        vault
-            .set_in_group(&args.group, &args.key, &args.value)
-            .map_err(|_| tool_error("Cannot set secret"))?;
+        let (vault, caller) = self.vault_and_caller(&parts)?;
+        self.checked_group(&vault, &caller, &args.group, true)?;
+        self.change(&parts, &args.group, |vault| {
+            vault.set_in_group(&args.group, &args.key, &args.value)
+        })
+        .map_err(|_| tool_error("Cannot set secret"))?;
         Ok(result("OK"))
     }
 
     #[tool(description = "Delete a secret in a group with read-write permission")]
-    async fn delete_secret(
+    fn delete_secret(
         &self,
         Parameters(args): Parameters<SecretArg>,
         Extension(parts): Extension<axum::http::request::Parts>,
     ) -> Result<CallToolResult, ErrorData> {
-        let _guard = self.state.writes.lock().await;
-        let (mut vault, key) = self.vault_and_key(&parts)?;
-        self.checked_group(&vault, &key, &args.group, true)?;
-        let removed = vault
-            .delete_in_group(&args.group, &args.key)
+        let (vault, caller) = self.vault_and_caller(&parts)?;
+        self.checked_group(&vault, &caller, &args.group, true)?;
+        let removed = self
+            .change(&parts, &args.group, |vault| {
+                vault.delete_in_group(&args.group, &args.key)
+            })
             .map_err(|_| tool_error("Cannot delete secret"))?;
         Ok(result(removed.to_string()))
     }
@@ -248,7 +342,7 @@ impl ServerHandler for VaultTools {
     }
 }
 
-fn router(state: State) -> Router {
+pub fn router(state: ServerState) -> Router {
     let factory_state = state.clone();
     let service: StreamableHttpService<VaultTools, NeverSessionManager> =
         StreamableHttpService::new(
@@ -261,49 +355,121 @@ fn router(state: State) -> Router {
         );
     Router::new()
         .nest_service("/mcp", service)
-        .layer(middleware::from_fn_with_state(state, require_bearer))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_bearer,
+        ))
+        .merge(oauth::router(state))
+        .layer(middleware::from_fn(require_local_host))
 }
 
-/// Run a localhost-only HTTP MCP service. The vault key is retained only in
-/// process memory; every request opens the *current* encrypted vault file.
-pub fn start(port: u16) -> Result<()> {
-    let password = match std::env::var("KS_PASSWORD") {
-        Ok(value) => value,
-        Err(std::env::VarError::NotPresent) => rpassword::prompt_password("Vault password: ")?,
-        Err(err) => return Err(err.into()),
-    };
-    let vault = VaultStore::new()?
-        .unlock(&password)
-        .context("failed to unlock vault")?;
-    let state = State {
-        key: *vault.key(),
-        writes: Arc::new(tokio::sync::Mutex::new(())),
-    };
-    drop(vault);
-    drop(password);
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
-    runtime.block_on(async move {
-        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
-        println!(
-            "MCP server listening on http://127.0.0.1:{}/mcp",
-            listener.local_addr()?.port()
-        );
-        axum::serve(listener, router(state))
-            .await
-            .context("MCP server failed")
-    })
+/// A running server. It stops when this is dropped.
+pub struct McpServer {
+    runtime: Option<tokio::runtime::Runtime>,
+    pub port: u16,
 }
+
+impl McpServer {
+    /// Listen on this computer only. The vault key is retained only in process
+    /// memory; every request opens the *current* encrypted vault file.
+    pub fn start(vault: LiveVault, port: u16, notify: Notify) -> Result<Self> {
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+            .with_context(|| format!("port {port} is already in use"))?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?;
+        let listener = {
+            let _guard = runtime.enter();
+            tokio::net::TcpListener::from_std(listener)?
+        };
+        let router = router(ServerState::new(vault, notify));
+        runtime.spawn(async move { axum::serve(listener, router).await });
+        Ok(Self {
+            runtime: Some(runtime),
+            port,
+        })
+    }
+}
+
+impl Drop for McpServer {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+/// Run the server for `ks start-mcp-server` until the process is stopped.
+pub fn start(port: u16) -> Result<()> {
+    let store = VaultStore::new()?;
+    let vault = match biometric::unlock_for_terminal(&store) {
+        Some(vault) => vault,
+        None => {
+            let password = match std::env::var("KS_PASSWORD") {
+                Ok(value) => value,
+                Err(std::env::VarError::NotPresent) => {
+                    rpassword::prompt_password("Vault password: ")?
+                }
+                Err(err) => return Err(err.into()),
+            };
+            store.unlock(&password).context("failed to unlock vault")?
+        }
+    };
+    let notify = Arc::new(|line: &str| println!("{line}"));
+    let server = McpServer::start(LiveVault::new(&vault), port, notify)?;
+    drop(vault);
+    println!(
+        "MCP server listening on http://127.0.0.1:{}/mcp\n",
+        server.port
+    );
+    loop {
+        std::thread::park();
+    }
+}
+
+#[cfg(test)]
+pub struct TestServer {
+    directory: std::path::PathBuf,
+    pub state: ServerState,
+}
+
+#[cfg(test)]
+impl TestServer {
+    pub fn vault(&self) -> UnlockedVault {
+        self.state.vault.read().unwrap()
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+/// A server on its own new vault. The password is `password`.
+#[cfg(test)]
+pub fn test_server() -> TestServer {
+    let directory = std::env::temp_dir().join(format!("ks-mcp-test-{}", crate::api_keys::new_id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let store = VaultStore::for_test(directory.join("vault.json"));
+    let vault = store.create("password").unwrap();
+    TestServer {
+        directory,
+        state: ServerState::new(LiveVault::new(&vault), Arc::new(|_: &str| {})),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api_keys::Access;
-    use std::collections::BTreeMap;
     use tower::ServiceExt;
 
     async fn call_http(
-        state: &State,
+        state: &ServerState,
         token: &str,
         method: &str,
         params: serde_json::Value,
@@ -332,11 +498,10 @@ mod tests {
         )
     }
 
-    async fn run_authorized_http_fixture() {
-        let mut vault = VaultStore::new()
-            .unwrap()
-            .create("isolated test password")
-            .unwrap();
+    #[tokio::test]
+    async fn authorized_http_scopes_and_revocation() {
+        let test = test_server();
+        let mut vault = test.vault();
         vault
             .set_in_group("default", "VISIBLE", "visible value")
             .unwrap();
@@ -350,10 +515,7 @@ mod tests {
         let (_, write_token) = vault
             .create_api_key("writer", key(&[("private", Access::ReadWrite)]), None)
             .unwrap();
-        let state = State {
-            key: *vault.key(),
-            writes: Arc::new(tokio::sync::Mutex::new(())),
-        };
+        let state = test.state.clone();
 
         let (status, initialize) = call_http(&state, &read_token, "initialize", serde_json::json!({"protocolVersion":"2025-03-26", "capabilities":{}, "clientInfo":{"name":"test", "version":"1"}})).await;
         assert_eq!(status, StatusCode::OK);
@@ -454,11 +616,8 @@ mod tests {
 
     #[tokio::test]
     async fn http_initialization_and_listing_require_a_bearer_even_without_tool_call() {
-        use tower::ServiceExt;
-        let state = State {
-            key: [0; 32],
-            writes: Arc::new(tokio::sync::Mutex::new(())),
-        };
+        let test = test_server();
+        let state = test.state.clone();
         for body in [
             serde_json::json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{"protocolVersion":"2025-03-26", "capabilities":{}, "clientInfo":{"name":"test", "version":"1"}}}),
             serde_json::json!({"jsonrpc":"2.0", "id":2, "method":"tools/list"}),
@@ -476,10 +635,8 @@ mod tests {
 
     #[test]
     fn only_six_secret_tools_are_advertised() {
-        let state = State {
-            key: [0; 32],
-            writes: Arc::new(tokio::sync::Mutex::new(())),
-        };
+        let test = test_server();
+        let state = test.state.clone();
         let _ = VaultTools::new(state);
         let names: Vec<_> = VaultTools::tool_router()
             .list_all()
@@ -497,43 +654,5 @@ mod tests {
                 "set_secret"
             ]
         );
-    }
-
-    #[tokio::test]
-    async fn authorized_http_scopes_and_revocation() {
-        if std::env::var_os("KS_MCP_HTTP_CHILD").is_some() {
-            run_authorized_http_fixture().await;
-        } else {
-            // HOME is process-global; isolate the real vault fixture in a child
-            // process so parallel tests cannot access a user's vault.
-            let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
-            let scratch = if home.to_string_lossy().contains("/.hermes/cache/scratch") {
-                home
-            } else {
-                home.join(".hermes/cache/scratch")
-            };
-            let test_home = scratch.join(format!("ks-mcp-http-{}", api_keys::new_id()));
-            std::fs::create_dir_all(&test_home).unwrap();
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "mcp::tests::authorized_http_scopes_and_revocation",
-                    "--nocapture",
-                ])
-                .env("HOME", &test_home)
-                .env("KS_MCP_HTTP_CHILD", "1")
-                .output()
-                .unwrap();
-            let _ = std::fs::remove_dir_all(&test_home);
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert!(
-                String::from_utf8_lossy(&output.stdout).contains("1 passed"),
-                "child fixture did not run"
-            );
-        }
     }
 }

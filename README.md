@@ -16,7 +16,7 @@ or:
 ks app
 ```
 
-The desktop app can create or unlock the vault, manage groups, search secrets, edit keys and values, and add/delete secrets.
+The desktop app can create or unlock the vault, manage groups, search all secrets, add, edit, move and delete them, and connect AI agents. It follows the light or dark appearance of your system unless you choose one under Settings.
 
 ### Desktop View
 
@@ -31,6 +31,14 @@ Build and install both the desktop app and the `ks` terminal command:
 ```
 
 On macOS this installs `KS.app` to `~/Applications/KS.app` and links `ks` into `~/.local/bin`. On Linux it installs the binary, desktop entry, and icon under the usual per-user locations.
+
+Build requirements besides Rust:
+
+- macOS: Xcode command line tools (`xcode-select --install`).
+- Linux: the GTK 3, WebKitGTK 4.1 and xdo development packages (`libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev` on Debian and Ubuntu). Prebuilt binaries need the matching runtime libraries.
+- Windows: the WebView2 runtime, which Windows 11 includes.
+
+The desktop app uses [Tauri](https://tauri.app). Its UI is plain HTML, CSS and JavaScript in `ui/`, embedded into the `ks` binary, so there is no separate frontend build step.
 
 To install only the terminal command:
 
@@ -104,6 +112,22 @@ Or specify another environment variable:
 KS_VAULT_PASSWORD='your-password' ks login --password-env KS_VAULT_PASSWORD
 ```
 
+## Touch ID
+
+On a Mac with Touch ID, unlock the vault with your fingerprint instead of typing the password:
+
+```sh
+ks biometric enable
+ks biometric status
+ks biometric disable
+```
+
+You can also turn it on under Settings in the desktop app. Once enabled, the desktop app offers "Unlock with Touch ID", and `ks login` and `ks start-mcp-server` ask for a fingerprint first and fall back to the password. Touch ID is skipped when `KS_PASSWORD` or `--password-env` is used, and over SSH.
+
+The vault key is encrypted with a key that stays in this Mac's Secure Enclave and only works after a fingerprint match. Your password always works, and is still required to delete a group or change the password. Adding or removing a fingerprint in macOS turns Touch ID unlock off until you enable it again.
+
+Touch ID protects unlocking, not an open terminal session: `ks login` still stores a session file that only your user account can read, for up to 12 hours or until `ks logout`.
+
 ## Groups
 
 Show status and secret counts:
@@ -171,27 +195,53 @@ ks get <key>            Print a value from the active group
 ks set <key> <value>    Set a key/value in the active group
 ks delete <key>         Delete a key from the active group
 ks groups               List all groups
+ks biometric enable     Unlock with Touch ID on this Mac
+ks biometric disable    Stop unlocking with Touch ID
+ks biometric status     Show whether Touch ID is enabled
 ks group create <name>  Create a group and switch to it
 ks group delete <name>  Delete a group after verifying the vault password
-ks start-mcp-server   Start the authenticated local MCP server on port 8765
+ks start-mcp-server     Start the local MCP server for AI agents on port 8765
 ```
 
 Use `ks --help` or `ks <command> --help` for the latest command help.
 
-## MCP Server and API Keys
+## Connecting AI Agents
 
-Open the desktop app, unlock the vault, then choose Settings → API Keys. Create a named API key, select one or more groups, and set each group's access to read-only or read + write. Choose an expiry date (through the end of that day in UTC) or unlimited expiry. Copy the JWT when shown; it is not stored for later display. Editing a key rotates its token and revokes the previous one. Deleting a key revokes it immediately. Renaming or deleting a group invalidates tokens scoped to that group; edit the key to issue a replacement. API keys cannot be created from the CLI or via MCP.
-
-Start the server with your vault password (it prompts if `KS_PASSWORD` is unset):
+KS has a local MCP server, so an AI agent such as Claude Code or Cursor can use the secrets you choose. Turn it on under Connections in the desktop app. It runs while the vault is unlocked, and KS remembers the choice. You can also run it from a terminal without the app:
 
 ```sh
 ks start-mcp-server
 ks start-mcp-server --port 8989
 ```
 
-The Streamable HTTP endpoint is `http://127.0.0.1:8765/mcp` by default. Configure your MCP client to send `Authorization: Bearer <your-JWT>` on every request. The server only listens on localhost, requires a valid token even for initialization and tool discovery, and checks group permissions for each tool. It provides `list_groups`, `list_keys`, `search_keys`, `get_secret`, `set_secret`, and `delete_secret`. A read-only group cannot use write tools. The server must be restarted after changing the vault password, as it keeps the vault unlock key in memory.
+Give the agent the address. In Claude Code:
 
-If the desktop and MCP server change the vault at the same time, a stale write fails instead of overwriting newer data. Log out and unlock the desktop app again (or retry the MCP request) before saving.
+```sh
+claude mcp add --transport http ks http://127.0.0.1:8765/mcp
+```
+
+In Cursor, add this to `mcp.json`:
+
+```json
+{ "mcpServers": { "ks": { "url": "http://127.0.0.1:8765/mcp" } } }
+```
+
+When the agent connects, it opens a page in your browser. Choose None, Read, or Read and write for each group and how long access lasts, then approve with Touch ID or your vault password. The agent signs in with OAuth, so there is no key to copy. Change or remove its access at any time under Connections; that counts from its next request. Renaming a group keeps access to it, deleting the group ends it, and importing a vault disconnects every app.
+
+The server provides `list_groups`, `list_keys`, `search_keys`, `get_secret`, `set_secret`, and `delete_secret`.
+
+What to know about security:
+
+- The server listens on `127.0.0.1` only, checks the token and the group on every request, and stores only a hash of each token.
+- An app chooses its own name, so only approve a request that you just started. The Touch ID prompt repeats the name and the access.
+- While the server is on, a program on this computer can open the permission page and see your group names and how many secrets each has. It cannot see secret names or values without your approval.
+- `ks start-mcp-server` keeps the vault key in memory. Restart it after changing the vault password.
+
+API keys created with KS 0.1.5 or older keep working until they expire or you delete them under Connections. New ones cannot be created.
+
+## Website
+
+The website is plain HTML and CSS in `website/`. It has no build step; publish the folder as it is.
 
 ## License
 
