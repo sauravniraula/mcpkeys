@@ -1,26 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_NAME="KS"
-APP_ID="ks"
-BIN_NAME="ks"
+APP_NAME="MCPKeys"
+APP_ID="mcpkeys"
+BIN_NAME="mcpkeys"
 
 fail() {
     printf 'error: %s\n' "$*" >&2
     exit 1
 }
 
+# The `ks` command is left over from when MCPKeys was called KS.
+remove_commands() {
+    local bin_dir="$1" binary="$2"
+
+    if [ -L "$bin_dir/$BIN_NAME" ]; then
+        rm -f "$bin_dir/$BIN_NAME"
+    fi
+    if [ -L "$bin_dir/ks" ] && [ "$(readlink "$bin_dir/ks")" = "$binary" ]; then
+        rm -f "$bin_dir/ks"
+    fi
+}
+
 uninstall_linux() {
     local xdg_data="${XDG_DATA_HOME:-$HOME/.local/share}"
-    local install_dir="${KS_INSTALL_DIR:-$xdg_data/ks}"
-    local bin_dir="${KS_BIN_DIR:-$HOME/.local/bin}"
+    local install_dir="${MCPKEYS_INSTALL_DIR:-$xdg_data/$APP_ID}"
+    local bin_dir="${MCPKEYS_BIN_DIR:-$HOME/.local/bin}"
     local desktop_file="$xdg_data/applications/$APP_ID.desktop"
     local icon_file="$xdg_data/icons/hicolor/256x256/apps/$APP_ID.png"
 
     rm -f "$desktop_file" "$icon_file"
-    if [ -L "$bin_dir/$BIN_NAME" ]; then
-        rm -f "$bin_dir/$BIN_NAME"
-    fi
+    remove_commands "$bin_dir" "$install_dir/$BIN_NAME"
     if [ -d "$install_dir" ]; then
         rm -f "$install_dir/$BIN_NAME" "$install_dir/uninstall.sh"
         rmdir "$install_dir" 2>/dev/null || true
@@ -37,16 +47,14 @@ uninstall_linux() {
 }
 
 uninstall_macos() {
-    local app_dir="${KS_APP_DIR:-$HOME/Applications/$APP_NAME.app}"
-    local bin_dir="${KS_BIN_DIR:-$HOME/.local/bin}"
+    local app_dir="${MCPKEYS_APP_DIR:-$HOME/Applications/$APP_NAME.app}"
+    local bin_dir="${MCPKEYS_BIN_DIR:-$HOME/.local/bin}"
 
     case "$app_dir" in
         ""|"/"|"$HOME") fail "refusing to remove unsafe app path: $app_dir" ;;
     esac
 
-    if [ -L "$bin_dir/$BIN_NAME" ]; then
-        rm -f "$bin_dir/$BIN_NAME"
-    fi
+    remove_commands "$bin_dir" "$app_dir/Contents/MacOS/$BIN_NAME"
     if [ -d "$app_dir" ]; then
         rm -rf "$app_dir"
     fi

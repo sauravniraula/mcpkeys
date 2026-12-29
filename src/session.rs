@@ -1,16 +1,26 @@
-use crate::api_keys;
 use crate::crypto::{decode, encode, VaultKey};
-use crate::storage::set_private_file_permissions;
+use crate::storage::write_private_file;
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-#[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const APP_DIR: &str = "rust_keystore";
+/// Variables that can hold the vault password. The second is from when MCPKeys
+/// was called KS.
+pub const PASSWORD_VARIABLES: [&str; 2] = ["MCPKEYS_PASSWORD", "KS_PASSWORD"];
+
+pub fn password_from_env() -> Result<Option<String>> {
+    for name in PASSWORD_VARIABLES {
+        match std::env::var(name) {
+            Ok(password) => return Ok(Some(password)),
+            Err(std::env::VarError::NotPresent) => {}
+            Err(err) => return Err(err).context(name),
+        }
+    }
+    Ok(None)
+}
 const SESSION_FILE: &str = "session.json";
 const SESSION_TTL_SECONDS: u64 = 12 * 60 * 60;
 
@@ -37,21 +47,21 @@ impl Session {
             return Err(anyhow!("unsupported session version {}", self.version));
         }
         if self.expires_at < now_seconds()? {
-            return Err(anyhow!("session expired; run `ks login` again"));
+            return Err(anyhow!("session expired; run `mcpkeys login` again"));
         }
 
         let decoded = decode(&self.key, "session key")?;
         let key: VaultKey = decoded
             .try_into()
-            .map_err(|_| anyhow!("session key has invalid length; run `ks login` again"))?;
+            .map_err(|_| anyhow!("session key has invalid length; run `mcpkeys login` again"))?;
         Ok(key)
     }
 }
 
 pub fn load() -> Result<Session> {
     let path = session_path()?;
-    let content = fs::read_to_string(&path).context("not logged in; run `ks login` first")?;
-    serde_json::from_str(&content).context("failed to parse session; run `ks login` again")
+    let content = fs::read_to_string(&path).context("not logged in; run `mcpkeys login` first")?;
+    serde_json::from_str(&content).context("failed to parse session; run `mcpkeys login` again")
 }
 
 pub fn save(session: &Session) -> Result<()> {
@@ -59,34 +69,8 @@ pub fn save(session: &Session) -> Result<()> {
 }
 
 fn save_at_path(path: &Path, session: &Session) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).context("failed to create config directory")?;
-    }
     let content = serde_json::to_string_pretty(session).context("failed to encode session")?;
-    let temp_path = path.with_extension(format!("{}.tmp", api_keys::new_id()));
-    let result = (|| -> Result<()> {
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        options.mode(0o600);
-        let mut file = options
-            .open(&temp_path)
-            .context("failed to create temporary session")?;
-        set_private_file_permissions(&temp_path)?;
-        file.write_all(content.as_bytes())
-            .context("failed to write session")?;
-        file.sync_all().context("failed to sync session")?;
-        fs::rename(&temp_path, path).context("failed to replace session")?;
-        #[cfg(unix)]
-        fs::File::open(path.parent().unwrap())
-            .and_then(|parent| parent.sync_all())
-            .context("failed to sync session directory")?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp_path);
-    }
-    result
+    write_private_file(path, content.as_bytes()).context("failed to save session")
 }
 
 pub fn clear() -> Result<bool> {
@@ -120,6 +104,7 @@ fn now_seconds() -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api_keys;
 
     #[test]
     fn session_file_is_private_and_replaced_atomically() {

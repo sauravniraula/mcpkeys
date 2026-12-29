@@ -1,8 +1,11 @@
 mod api_keys;
 mod app;
+mod biometric;
 mod cli;
+mod connections;
 mod crypto;
 mod mcp;
+mod oauth;
 mod session;
 mod storage;
 

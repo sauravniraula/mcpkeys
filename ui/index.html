@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>MCPKeys</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="common.js" defer></script>
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <div id="login" class="split" hidden>
+      <section class="brand-panel">
+        <svg class="logo" role="img" aria-label="MCPKeys"><use href="icons.svg#logo" /></svg>
+        <p class="promise">Encrypted on this computer.<br />Only you can open it.</p>
+      </section>
+      <main id="login-main"></main>
+    </div>
+
+    <div id="app" hidden>
+      <nav id="sidebar"></nav>
+      <main id="main"></main>
+      <aside id="inspector" hidden></aside>
+    </div>
+
+    <dialog id="dialog"><form id="dialog-form"></form></dialog>
+    <div id="toast" role="status"></div>
+  </body>
+</html>

@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MCPKeys: keep every key on your own computer</title>
+    <meta
+      name="description"
+      content="MCPKeys stores API keys and passwords in an encrypted vault. Open it from the desktop, the terminal, or an AI agent you approve."
+    />
+    <link rel="icon" href="icon.png" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="wrap">
+      <a class="name" href="#top"><svg class="mark" aria-hidden="true"><use href="icons.svg#mark" /></svg>MCPKeys</a>
+      <nav aria-label="Main">
+        <a href="#terminal">Terminal</a>
+        <a href="#agents">Agents</a>
+        <a href="#security">Security</a>
+        <a href="https://github.com/sauravniraula/mcpkeys">GitHub</a>
+        <a class="button main small" href="#download">Download</a>
+      </nav>
+      <details class="menu">
+        <summary>Menu</summary>
+        <nav aria-label="Menu">
+          <a href="#terminal">Terminal</a>
+          <a href="#agents">Agents</a>
+          <a href="#security">Security</a>
+          <a href="#download">Download</a>
+          <a href="https://github.com/sauravniraula/mcpkeys">GitHub</a>
+        </nav>
+      </details>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <div class="wrap">
+          <h1>Keep every key on your own computer</h1>
+          <p>
+            MCPKeys stores API keys and passwords in an encrypted vault. Open it from the desktop, the
+            terminal, or an AI agent you approve.
+          </p>
+          <div class="actions wide-only">
+            <a class="button main" href="https://github.com/sauravniraula/mcpkeys/releases/latest/download/mcpkeys-macos.tar.gz">Download for Mac</a>
+            <a class="button" href="https://github.com/sauravniraula/mcpkeys">Read the source</a>
+          </div>
+          <div class="actions phone-only"><a class="button main" href="#download">See downloads</a></div>
+          <picture>
+            <source media="(max-width: 760px) and (prefers-color-scheme: dark)" srcset="images/secret-dark.png" width="672" height="880" />
+            <source media="(max-width: 760px)" srcset="images/secret-light.png" width="672" height="880" />
+            <source media="(prefers-color-scheme: dark)" srcset="images/app-dark.png" />
+            <img
+              src="images/app-light.png"
+              width="2240"
+              height="1440"
+              alt="The MCPKeys app with a list of secrets and the details of one of them: copy its value, see which connected apps can read it, and the command to get it in a terminal."
+            />
+          </picture>
+        </div>
+      </section>
+
+      <section id="terminal" class="wrap split">
+        <div>
+          <h2>The same vault in your terminal</h2>
+          <p>
+            Log in once with your fingerprint or password. Then read, search and set secrets from
+            any shell. The session ends after 12 hours, or when you run <code>mcpkeys logout</code>.
+          </p>
+        </div>
+        <pre class="terminal"><b>$ mcpkeys login</b>
+Waiting for Touch ID...
+Logged in. Active group: development
+
+<b>$ mcpkeys search stripe</b>
+STRIPE_SECRET_KEY
+STRIPE_WEBHOOK_SECRET
+
+<b>$ mcpkeys get STRIPE_SECRET_KEY</b>
+<b>sk_example_51Kd8wLq0Zr7Yt3</b></pre>
+      </section>
+
+      <section id="agents">
+        <div class="agents-text">
+          <h2>AI agents have to ask first</h2>
+          <p>
+            Give Claude Code, Cursor or any other MCP client the MCPKeys address. Your browser opens, and
+            you choose which groups it can read or change. Every group starts at None.
+          </p>
+          <p>
+            It signs in with OAuth, so there is no token to paste into a config file. Disconnect it
+            and its access ends at once.
+          </p>
+        </div>
+        <div class="agents-example">
+          <div class="picker wide-only" role="img" aria-label="Example: Claude Code may read development, read and change staging, and open nothing else.">
+            <h3>What may Claude Code open?</h3>
+            <div class="pick"><strong>default</strong><small>12 secrets</small><span class="segments"><span class="off">None</span><span>Read</span><span>Read and write</span></span></div>
+            <div class="pick"><strong>development</strong><small>9 secrets</small><span class="segments"><span>None</span><span class="on">Read</span><span>Read and write</span></span></div>
+            <div class="pick"><strong>personal</strong><small>4 secrets</small><span class="segments"><span class="off">None</span><span>Read</span><span>Read and write</span></span></div>
+            <div class="pick"><strong>production</strong><small>21 secrets</small><span class="segments"><span class="off">None</span><span>Read</span><span>Read and write</span></span></div>
+            <div class="pick"><strong>staging</strong><small>6 secrets</small><span class="segments"><span>None</span><span>Read</span><span class="on">Read and write</span></span></div>
+            <div class="pick lasts"><strong>Access lasts</strong><span class="choice">Until I remove it<svg><use href="icons.svg#chevron" /></svg></span></div>
+            <span class="button main"><svg><use href="icons.svg#fingerprint" /></svg>Connect with Touch ID</span>
+          </div>
+          <h3 class="phone-only">What Claude Code can open</h3>
+          <dl class="phone-only">
+            <div><dt>development</dt><dd>Read</dd></div>
+            <div><dt>staging</dt><dd>Read and write</dd></div>
+            <div class="none"><dt>production</dt><dd>None</dd></div>
+          </dl>
+        </div>
+      </section>
+
+      <section id="security" class="wrap split">
+        <div>
+          <h2>What protects your vault</h2>
+          <p>MCPKeys is open source, so you can check every line of this yourself.</p>
+        </div>
+        <dl class="facts">
+          <div>
+            <dt>Encryption</dt>
+            <dd>XChaCha20-Poly1305, with a key made from your password by Argon2id.</dd>
+          </div>
+          <div>
+            <dt>Touch ID</dt>
+            <dd>
+              The key for it stays in your Mac’s Secure Enclave. If a fingerprint is added or
+              removed, Touch ID turns off until you enable it again.
+            </dd>
+          </div>
+          <div>
+            <dt>Network</dt>
+            <dd>The MCP server listens on 127.0.0.1 only. Other computers can’t reach it.</dd>
+          </div>
+          <div>
+            <dt>Password</dt>
+            <dd>It is never stored, so MCPKeys can’t reset it. If you lose it, the vault stays locked.</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section id="download">
+        <div class="wrap split">
+          <div>
+            <h2>Get MCPKeys</h2>
+            <p>
+              Free and open source under the Apache 2.0 license. Every download has the app and the
+              <code>mcpkeys</code> command.
+            </p>
+          </div>
+          <div>
+            <ul class="downloads">
+              <li>
+                <strong>macOS</strong><code>mcpkeys-macos</code>
+                <a class="button main" aria-label="Download for macOS" href="https://github.com/sauravniraula/mcpkeys/releases/latest/download/mcpkeys-macos.tar.gz">Download</a>
+              </li>
+              <li>
+                <strong>Linux</strong><code>mcpkeys-linux-x86_64</code>
+                <a class="button" aria-label="Download for Linux" href="https://github.com/sauravniraula/mcpkeys/releases/latest/download/mcpkeys-linux-x86_64.tar.gz">Download</a>
+              </li>
+              <li>
+                <strong>Windows</strong><code>mcpkeys-windows-x86_64</code>
+                <a class="button" aria-label="Download for Windows" href="https://github.com/sauravniraula/mcpkeys/releases/latest/download/mcpkeys-windows-x86_64.zip">Download</a>
+              </li>
+            </ul>
+            <div class="wide-only">
+              <h3>Or build it from source</h3>
+              <pre class="terminal"><b>git clone https://github.com/sauravniraula/mcpkeys.git
+cd mcpkeys
+./scripts/install-local.sh</b></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="wrap">
+      <span class="name"><svg class="mark" aria-hidden="true"><use href="icons.svg#mark" /></svg>MCPKeys</span>
+      <nav aria-label="Footer">
+        <a href="https://github.com/sauravniraula/mcpkeys">GitHub</a>
+        <a href="https://github.com/sauravniraula/mcpkeys/releases">Releases</a>
+        <a href="https://github.com/sauravniraula/mcpkeys/blob/main/LICENSE">License</a>
+      </nav>
+    </footer>
+  </body>
+</html>

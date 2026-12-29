@@ -1,12 +1,12 @@
 use crate::session::{self, Session};
 use crate::storage::{Group, VaultData, VaultStore};
-use crate::{app, mcp};
+use crate::{app, biometric, mcp};
 use anyhow::{anyhow, Context, Result};
 use clap::{Parser, Subcommand};
 use rpassword::prompt_password;
 
 #[derive(Parser)]
-#[command(name = "ks")]
+#[command(name = "mcpkeys")]
 #[command(version)]
 #[command(about = "Encrypted desktop and CLI key store")]
 pub struct Cli {
@@ -72,12 +72,17 @@ pub enum Commands {
         #[command(subcommand)]
         command: GroupCommand,
     },
+    /// Manage Touch ID unlock (macOS).
+    Biometric {
+        #[command(subcommand)]
+        command: BiometricCommand,
+    },
     /// List all groups.
     Groups,
     /// Start the local authenticated MCP server.
     StartMcpServer {
         /// Local HTTP port (binds only to 127.0.0.1).
-        #[arg(long, default_value_t = 8765)]
+        #[arg(long, default_value_t = mcp::DEFAULT_PORT)]
         port: u16,
     },
 }
@@ -97,6 +102,20 @@ pub enum GroupCommand {
         #[arg(long, value_name = "VAR")]
         password_env: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+pub enum BiometricCommand {
+    /// Unlock with Touch ID on this Mac. Asks for the vault password.
+    Enable {
+        /// Read the password from an environment variable instead of prompting.
+        #[arg(long, value_name = "VAR")]
+        password_env: Option<String>,
+    },
+    /// Stop unlocking with Touch ID.
+    Disable,
+    /// Show whether Touch ID unlock is enabled.
+    Status,
 }
 
 pub fn run(command: Commands, group: Option<String>) -> Result<()> {
@@ -125,6 +144,7 @@ pub fn run(command: Commands, group: Option<String>) -> Result<()> {
             GroupCommand::Create { name } => create_group(&name),
             GroupCommand::Delete { name, password_env } => delete_group(&name, password_env),
         },
+        Commands::Biometric { command } => manage_biometric(command),
         Commands::Groups => groups(),
         Commands::StartMcpServer { port } => mcp::start(port),
     }
@@ -133,8 +153,14 @@ pub fn run(command: Commands, group: Option<String>) -> Result<()> {
 fn login(group: Option<String>, password_env: Option<String>) -> Result<()> {
     let store = VaultStore::new()?;
     let mut vault = if store.exists() {
-        let password = read_password("Password: ", password_env.as_deref())?;
-        store.unlock(&password)?
+        let biometric = match password_env {
+            Some(_) => None,
+            None => biometric::unlock_for_terminal(&store),
+        };
+        match biometric {
+            Some(vault) => vault,
+            None => store.unlock(&read_password("Password: ", password_env.as_deref())?)?,
+        }
     } else {
         let password = read_password("Create password: ", password_env.as_deref())?;
         if password_env.is_none() {
@@ -160,7 +186,7 @@ fn read_password(prompt: &str, password_env: Option<&str>) -> Result<String> {
     if let Some(name) = password_env {
         return std::env::var(name).with_context(|| format!("{name} is not set"));
     }
-    if let Ok(password) = std::env::var("KS_PASSWORD") {
+    if let Some(password) = session::password_from_env()? {
         return Ok(password);
     }
     prompt_password(prompt).context("failed to read password")
@@ -178,7 +204,7 @@ fn logout() -> Result<()> {
 fn status() -> Result<()> {
     let store = VaultStore::new()?;
     if !store.exists() {
-        println!("No vault exists yet. Run `ks login` or open `ks app` to create one.");
+        println!("No vault exists yet. Run `mcpkeys login` or open `mcpkeys app` to create one.");
         return Ok(());
     }
 
@@ -313,6 +339,39 @@ fn delete_group(name: &str, password_env: Option<String>) -> Result<()> {
     Ok(())
 }
 
+fn manage_biometric(command: BiometricCommand) -> Result<()> {
+    let store = VaultStore::new()?;
+    match command {
+        BiometricCommand::Enable { password_env } => {
+            if !store.exists() {
+                return Err(anyhow!("no vault exists yet; run `mcpkeys login` first"));
+            }
+            if !biometric::available() {
+                return Err(anyhow!("Touch ID is not available on this device"));
+            }
+            let password = read_password("Password: ", password_env.as_deref())?;
+            biometric::enable(&store, store.unlock(&password)?.key())?;
+            println!("Touch ID enabled");
+        }
+        BiometricCommand::Disable => {
+            if biometric::disable(&store)? {
+                println!("Touch ID disabled");
+            } else {
+                println!("Touch ID was not enabled");
+            }
+        }
+        BiometricCommand::Status => {
+            let enabled = biometric::enabled(&store);
+            println!("Touch ID: {}", if enabled { "enabled" } else { "disabled" });
+            println!(
+                "Available on this device: {}",
+                if biometric::available() { "yes" } else { "no" }
+            );
+        }
+    }
+    Ok(())
+}
+
 fn groups() -> Result<()> {
     let vault = unlock_from_session()?;
     for (name, group) in &vault.data().groups {
@@ -344,12 +403,12 @@ mod tests {
 
     #[test]
     fn group_flag_before_list_is_accepted() {
-        assert!(Cli::try_parse_from(["ks", "-g", "work", "list"]).is_ok());
+        assert!(Cli::try_parse_from(["mcpkeys", "-g", "work", "list"]).is_ok());
     }
 
     #[test]
     fn switch_positional_does_not_set_global_group_flag() {
-        let args = Cli::try_parse_from(["ks", "switch", "work"]).unwrap();
+        let args = Cli::try_parse_from(["mcpkeys", "switch", "work"]).unwrap();
         assert!(args.selected_group.is_none());
     }
 
@@ -386,8 +445,8 @@ mod tests {
     #[test]
     fn search_accepts_query_with_group_before_or_after_command() {
         for args in [
-            ["ks", "-g", "work", "search", "api"],
-            ["ks", "search", "api", "-g", "work"],
+            ["mcpkeys", "-g", "work", "search", "api"],
+            ["mcpkeys", "search", "api", "-g", "work"],
         ] {
             assert!(Cli::try_parse_from(args).is_ok());
         }
@@ -408,6 +467,6 @@ mod tests {
 
     #[test]
     fn mcp_server_command_accepts_port() {
-        assert!(Cli::try_parse_from(["ks", "start-mcp-server", "--port", "8989"]).is_ok());
+        assert!(Cli::try_parse_from(["mcpkeys", "start-mcp-server", "--port", "8989"]).is_ok());
     }
 }

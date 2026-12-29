@@ -1,9 +1,9 @@
 $ErrorActionPreference = "Stop"
 
-$AppName = "KS"
-$InstallRoot = if ($env:KS_INSTALL_DIR) { $env:KS_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "Programs\KS" }
-$StartMenuShortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\KS.lnk"
-$DesktopShortcut = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)) "KS.lnk"
+$AppName = "MCPKeys"
+$InstallRoot = if ($env:MCPKEYS_INSTALL_DIR) { $env:MCPKEYS_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "Programs\MCPKeys" }
+$StartMenuShortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\MCPKeys.lnk"
+$DesktopShortcut = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)) "MCPKeys.lnk"
 
 Remove-Item -LiteralPath $StartMenuShortcut -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $DesktopShortcut -Force -ErrorAction SilentlyContinue
