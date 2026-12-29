@@ -692,6 +692,15 @@ function settingsPane() {
             : "Works in the app and in the terminal. Deleting a group or changing the password still needs the password.",
           switchButton("Unlock with Touch ID", on, () => act("set_biometric", { enabled: !on })),
         ),
+    state.mac
+      ? setting(
+          "Always running",
+          "Opens at login and stays in the menu bar when you close the window, so connected apps can reach it. After a login, unlock it once.",
+          switchButton("Always running", state.always_running, () =>
+            act("set_always_running", { enabled: !state.always_running }),
+          ),
+        )
+      : null,
     setting(
       "Appearance",
       "",

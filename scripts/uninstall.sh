@@ -55,6 +55,8 @@ uninstall_macos() {
     esac
 
     remove_commands "$bin_dir" "$app_dir/Contents/MacOS/$BIN_NAME"
+    # Made by "Always running".
+    rm -f "$HOME/Library/LaunchAgents/com.sauravniraula.mcpkeys.plist"
     if [ -d "$app_dir" ]; then
         rm -rf "$app_dir"
     fi

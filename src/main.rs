@@ -1,5 +1,7 @@
 mod api_keys;
 mod app;
+#[cfg(target_os = "macos")]
+mod background;
 mod biometric;
 mod cli;
 mod connections;
@@ -20,6 +22,6 @@ fn main() -> Result<()> {
         None if args.selected_group.is_some() => Err(anyhow!(
             "-g/--group is only supported with login, list, and search"
         )),
-        None => app::run(),
+        None => app::run(false),
     }
 }
