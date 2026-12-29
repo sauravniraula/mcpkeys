@@ -4,6 +4,7 @@ use crate::api_keys::{now, Access};
 use crate::biometric;
 use crate::connections::{authenticate, Caller, Permissions};
 use crate::oauth::{self, base_url, ConnectRequest};
+use crate::session;
 use crate::storage::{LiveVault, UnlockedVault, VaultStore};
 use anyhow::{Context, Result};
 use axum::{
@@ -402,18 +403,15 @@ impl Drop for McpServer {
     }
 }
 
-/// Run the server for `ks start-mcp-server` until the process is stopped.
+/// Run the server for `mcpkeys start-mcp-server` until the process is stopped.
 pub fn start(port: u16) -> Result<()> {
     let store = VaultStore::new()?;
     let vault = match biometric::unlock_for_terminal(&store) {
         Some(vault) => vault,
         None => {
-            let password = match std::env::var("KS_PASSWORD") {
-                Ok(value) => value,
-                Err(std::env::VarError::NotPresent) => {
-                    rpassword::prompt_password("Vault password: ")?
-                }
-                Err(err) => return Err(err.into()),
+            let password = match session::password_from_env()? {
+                Some(password) => password,
+                None => rpassword::prompt_password("Vault password: ")?,
             };
             store.unlock(&password).context("failed to unlock vault")?
         }

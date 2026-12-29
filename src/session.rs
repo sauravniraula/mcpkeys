@@ -7,6 +7,20 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const APP_DIR: &str = "rust_keystore";
+/// Variables that can hold the vault password. The second is from when MCPKeys
+/// was called KS.
+pub const PASSWORD_VARIABLES: [&str; 2] = ["MCPKEYS_PASSWORD", "KS_PASSWORD"];
+
+pub fn password_from_env() -> Result<Option<String>> {
+    for name in PASSWORD_VARIABLES {
+        match std::env::var(name) {
+            Ok(password) => return Ok(Some(password)),
+            Err(std::env::VarError::NotPresent) => {}
+            Err(err) => return Err(err).context(name),
+        }
+    }
+    Ok(None)
+}
 const SESSION_FILE: &str = "session.json";
 const SESSION_TTL_SECONDS: u64 = 12 * 60 * 60;
 
@@ -33,21 +47,21 @@ impl Session {
             return Err(anyhow!("unsupported session version {}", self.version));
         }
         if self.expires_at < now_seconds()? {
-            return Err(anyhow!("session expired; run `ks login` again"));
+            return Err(anyhow!("session expired; run `mcpkeys login` again"));
         }
 
         let decoded = decode(&self.key, "session key")?;
         let key: VaultKey = decoded
             .try_into()
-            .map_err(|_| anyhow!("session key has invalid length; run `ks login` again"))?;
+            .map_err(|_| anyhow!("session key has invalid length; run `mcpkeys login` again"))?;
         Ok(key)
     }
 }
 
 pub fn load() -> Result<Session> {
     let path = session_path()?;
-    let content = fs::read_to_string(&path).context("not logged in; run `ks login` first")?;
-    serde_json::from_str(&content).context("failed to parse session; run `ks login` again")
+    let content = fs::read_to_string(&path).context("not logged in; run `mcpkeys login` first")?;
+    serde_json::from_str(&content).context("failed to parse session; run `mcpkeys login` again")
 }
 
 pub fn save(session: &Session) -> Result<()> {

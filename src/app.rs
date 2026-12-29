@@ -18,7 +18,7 @@ use tauri_plugin_dialog::DialogExt;
 const APP_DIR: &str = "rust_keystore";
 const WINDOW_SETTINGS_FILE: &str = "window.json";
 const SETTINGS_FILE: &str = "settings.json";
-const APP_TITLE: &str = concat!("KS ", env!("CARGO_PKG_VERSION"));
+const APP_TITLE: &str = concat!("MCPKeys ", env!("CARGO_PKG_VERSION"));
 const DEFAULT_WINDOW_SIZE: [f64; 2] = [1120.0, 720.0];
 const MIN_WINDOW_SIZE: [f64; 2] = [900.0, 600.0];
 
@@ -230,11 +230,11 @@ fn choose_file(
         .dialog()
         .file()
         .set_parent(&window)
-        .add_filter("KS vault export", &["json"]);
+        .add_filter("MCPKeys vault export", &["json"]);
     let chosen = if export {
         dialog
             .set_title("Export encrypted vault")
-            .set_file_name("ks-export.json")
+            .set_file_name("mcpkeys-export.json")
             .blocking_save_file()
     } else {
         dialog

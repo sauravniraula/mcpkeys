@@ -130,7 +130,7 @@ async fn protected_resource(headers: HeaderMap) -> Json<Value> {
     let base = base_url(&headers);
     Json(json!({
         "resource": format!("{base}/mcp"),
-        "resource_name": "KS",
+        "resource_name": "MCPKeys",
         "authorization_servers": [base],
         "bearer_methods_supported": ["header"],
     }))
@@ -295,7 +295,7 @@ async fn authorize(
         Err(_) => {
             return (
                 StatusCode::BAD_REQUEST,
-                "KS does not know this app. Remove KS from the app, add it again, and connect.",
+                "MCPKeys does not know this app. Remove MCPKeys from the app, add it again, and connect.",
             )
                 .into_response()
         }
@@ -475,7 +475,7 @@ async fn approve(
     }
     // One prompt or password check at a time.
     let Ok(_turn) = server.approving.clone().try_lock_owned() else {
-        return refusal("KS is already waiting for another answer. Try again.");
+        return refusal("MCPKeys is already waiting for another answer. Try again.");
     };
     let name = match server.requests().get(&id) {
         Some(request) if request.stage_name() == "asking" => request.name.clone(),
@@ -704,7 +704,7 @@ fn oauth_error(error: &str, description: &str) -> Response {
 fn server_error() -> Response {
     (
         StatusCode::INTERNAL_SERVER_ERROR,
-        Json(json!({ "error": "server_error", "message": "KS could not open the vault." })),
+        Json(json!({ "error": "server_error", "message": "MCPKeys could not open the vault." })),
     )
         .into_response()
 }

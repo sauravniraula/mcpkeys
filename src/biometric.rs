@@ -1,6 +1,7 @@
 //! Optional Touch ID unlock. The vault key is encrypted to a Secure Enclave key
 //! that macOS only uses after a fingerprint match. The password always works.
 use crate::crypto::{decode, decrypt_json, encode, encrypt_json, VaultKey};
+use crate::session::PASSWORD_VARIABLES;
 use crate::storage::{write_private_file, UnlockedVault, VaultStore};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -79,11 +80,11 @@ pub fn disable(store: &VaultStore) -> Result<bool> {
 }
 
 pub fn unlock(store: &VaultStore) -> Result<UnlockedVault> {
-    unlock_to(store, "unlock your KS vault")
+    unlock_to(store, "unlock your MCPKeys vault")
 }
 
 /// Unlock the vault, blocking until the Touch ID prompt is answered. macOS
-/// shows `reason` after "KS is trying to".
+/// shows `reason` after "MCPKeys is trying to".
 pub fn unlock_to(store: &VaultStore, reason: &str) -> Result<UnlockedVault> {
     let enrollment = load(store)?;
     let key: VaultKey = platform::open(
@@ -105,8 +106,9 @@ pub fn unlock_to(store: &VaultStore, reason: &str) -> Result<UnlockedVault> {
 /// Offer Touch ID to a terminal command. `None` means use the password.
 pub fn unlock_for_terminal(store: &VaultStore) -> Option<UnlockedVault> {
     // Over SSH the prompt would appear on the Mac's own screen.
-    let skip = ["KS_PASSWORD", "SSH_CONNECTION"]
+    let skip = PASSWORD_VARIABLES
         .iter()
+        .chain(&["SSH_CONNECTION"])
         .any(|name| std::env::var_os(name).is_some());
     if skip || !enabled(store) {
         return None;
@@ -114,7 +116,7 @@ pub fn unlock_for_terminal(store: &VaultStore) -> Option<UnlockedVault> {
     if fingerprints_changed(store) {
         eprintln!(
             "Touch ID is off because the fingerprints on this Mac changed. \
-             Run `ks biometric enable` to use it again."
+             Run `mcpkeys biometric enable` to use it again."
         );
         return None;
     }
@@ -158,8 +160,8 @@ fn enroll(store: &VaultStore, vault_key: &VaultKey, require_biometry: bool) -> R
 }
 
 fn load(store: &VaultStore) -> Result<Enrollment> {
-    let content =
-        fs::read_to_string(store.biometric_path()).context("Touch ID is not enabled for KS")?;
+    let content = fs::read_to_string(store.biometric_path())
+        .context("Touch ID is not enabled for MCPKeys")?;
     let enrollment: Enrollment =
         serde_json::from_str(&content).context("Touch ID data is corrupted")?;
     if enrollment.version != ENROLLMENT_VERSION {

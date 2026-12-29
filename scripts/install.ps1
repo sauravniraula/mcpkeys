@@ -1,12 +1,12 @@
 $ErrorActionPreference = "Stop"
 
-$AppName = "KS"
-$BinaryName = "ks.exe"
+$AppName = "MCPKeys"
+$BinaryName = "mcpkeys.exe"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $BinaryPath = Join-Path $ScriptDir $BinaryName
 $IconPng = Join-Path $ScriptDir "icon.png"
 $IconIco = Join-Path $ScriptDir "icon.ico"
-$InstallRoot = if ($env:KS_INSTALL_DIR) { $env:KS_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "Programs\KS" }
+$InstallRoot = if ($env:MCPKEYS_INSTALL_DIR) { $env:MCPKEYS_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "Programs\MCPKeys" }
 $TargetBinary = Join-Path $InstallRoot $BinaryName
 
 if (!(Test-Path -LiteralPath $BinaryPath)) {
@@ -30,7 +30,7 @@ foreach ($ScriptName in @("install.ps1", "uninstall.ps1")) {
     }
 }
 
-function New-KsShortcut {
+function New-AppShortcut {
     param(
         [Parameter(Mandatory = $true)][string]$ShortcutPath
     )
@@ -54,11 +54,21 @@ function New-KsShortcut {
     $Shortcut.Save()
 }
 
-$StartMenuShortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\KS.lnk"
-$DesktopShortcut = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)) "KS.lnk"
+$StartMenuShortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\MCPKeys.lnk"
+$DesktopShortcut = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)) "MCPKeys.lnk"
 
-New-KsShortcut -ShortcutPath $StartMenuShortcut
-New-KsShortcut -ShortcutPath $DesktopShortcut
+New-AppShortcut -ShortcutPath $StartMenuShortcut
+New-AppShortcut -ShortcutPath $DesktopShortcut
+
+# MCPKeys used to be called KS. Remove the old copy so there is only one.
+foreach ($OldShortcut in @($StartMenuShortcut, $DesktopShortcut)) {
+    $OldPath = Join-Path (Split-Path -Parent $OldShortcut) "KS.lnk"
+    Remove-Item -LiteralPath $OldPath -Force -ErrorAction SilentlyContinue
+}
+if (!$env:MCPKEYS_INSTALL_DIR) {
+    $OldRoot = Join-Path $env:LOCALAPPDATA "Programs\KS"
+    Remove-Item -LiteralPath $OldRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 Write-Host "$AppName installed."
 Write-Host "Start Menu shortcut: $StartMenuShortcut"

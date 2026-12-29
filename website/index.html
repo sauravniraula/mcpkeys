@@ -3,22 +3,22 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>KS: keep every key on your own computer</title>
+    <title>MCPKeys: keep every key on your own computer</title>
     <meta
       name="description"
-      content="KS stores API keys and passwords in an encrypted vault. Open it from the desktop, the terminal, or an AI agent you approve."
+      content="MCPKeys stores API keys and passwords in an encrypted vault. Open it from the desktop, the terminal, or an AI agent you approve."
     />
     <link rel="icon" href="icon.png" />
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
     <header class="wrap">
-      <a class="name" href="#top"><svg class="mark" aria-hidden="true"><use href="icons.svg#mark" /></svg>KS</a>
+      <a class="name" href="#top"><svg class="mark" aria-hidden="true"><use href="icons.svg#mark" /></svg>MCPKeys</a>
       <nav aria-label="Main">
         <a href="#terminal">Terminal</a>
         <a href="#agents">Agents</a>
         <a href="#security">Security</a>
-        <a href="https://github.com/sauravniraula/ks">GitHub</a>
+        <a href="https://github.com/sauravniraula/mcpkeys">GitHub</a>
         <a class="button main small" href="#download">Download</a>
       </nav>
       <details class="menu">
@@ -28,7 +28,7 @@
           <a href="#agents">Agents</a>
           <a href="#security">Security</a>
           <a href="#download">Download</a>
-          <a href="https://github.com/sauravniraula/ks">GitHub</a>
+          <a href="https://github.com/sauravniraula/mcpkeys">GitHub</a>
         </nav>
       </details>
     </header>
@@ -38,12 +38,12 @@
         <div class="wrap">
           <h1>Keep every key on your own computer</h1>
           <p>
-            KS stores API keys and passwords in an encrypted vault. Open it from the desktop, the
+            MCPKeys stores API keys and passwords in an encrypted vault. Open it from the desktop, the
             terminal, or an AI agent you approve.
           </p>
           <div class="actions wide-only">
-            <a class="button main" href="https://github.com/sauravniraula/ks/releases/latest/download/ks-macos.tar.gz">Download for Mac</a>
-            <a class="button" href="https://github.com/sauravniraula/ks">Read the source</a>
+            <a class="button main" href="https://github.com/sauravniraula/mcpkeys/releases/latest/download/mcpkeys-macos.tar.gz">Download for Mac</a>
+            <a class="button" href="https://github.com/sauravniraula/mcpkeys">Read the source</a>
           </div>
           <div class="actions phone-only"><a class="button main" href="#download">See downloads</a></div>
           <picture>
@@ -54,7 +54,7 @@
               src="images/app-light.png"
               width="2240"
               height="1440"
-              alt="The KS app with a list of secrets and the details of one of them: copy its value, see which connected apps can read it, and the command to get it in a terminal."
+              alt="The MCPKeys app with a list of secrets and the details of one of them: copy its value, see which connected apps can read it, and the command to get it in a terminal."
             />
           </picture>
         </div>
@@ -65,18 +65,18 @@
           <h2>The same vault in your terminal</h2>
           <p>
             Log in once with your fingerprint or password. Then read, search and set secrets from
-            any shell. The session ends after 12 hours, or when you run <code>ks logout</code>.
+            any shell. The session ends after 12 hours, or when you run <code>mcpkeys logout</code>.
           </p>
         </div>
-        <pre class="terminal"><b>$ ks login</b>
+        <pre class="terminal"><b>$ mcpkeys login</b>
 Waiting for Touch ID...
 Logged in. Active group: development
 
-<b>$ ks search stripe</b>
+<b>$ mcpkeys search stripe</b>
 STRIPE_SECRET_KEY
 STRIPE_WEBHOOK_SECRET
 
-<b>$ ks get STRIPE_SECRET_KEY</b>
+<b>$ mcpkeys get STRIPE_SECRET_KEY</b>
 <b>sk_example_51Kd8wLq0Zr7Yt3</b></pre>
       </section>
 
@@ -84,7 +84,7 @@ STRIPE_WEBHOOK_SECRET
         <div class="agents-text">
           <h2>AI agents have to ask first</h2>
           <p>
-            Give Claude Code, Cursor or any other MCP client the KS address. Your browser opens, and
+            Give Claude Code, Cursor or any other MCP client the MCPKeys address. Your browser opens, and
             you choose which groups it can read or change. Every group starts at None.
           </p>
           <p>
@@ -115,7 +115,7 @@ STRIPE_WEBHOOK_SECRET
       <section id="security" class="wrap split">
         <div>
           <h2>What protects your vault</h2>
-          <p>KS is open source, so you can check every line of this yourself.</p>
+          <p>MCPKeys is open source, so you can check every line of this yourself.</p>
         </div>
         <dl class="facts">
           <div>
@@ -135,7 +135,7 @@ STRIPE_WEBHOOK_SECRET
           </div>
           <div>
             <dt>Password</dt>
-            <dd>It is never stored, so KS can’t reset it. If you lose it, the vault stays locked.</dd>
+            <dd>It is never stored, so MCPKeys can’t reset it. If you lose it, the vault stays locked.</dd>
           </div>
         </dl>
       </section>
@@ -143,31 +143,31 @@ STRIPE_WEBHOOK_SECRET
       <section id="download">
         <div class="wrap split">
           <div>
-            <h2>Get KS</h2>
+            <h2>Get MCPKeys</h2>
             <p>
               Free and open source under the Apache 2.0 license. Every download has the app and the
-              <code>ks</code> command.
+              <code>mcpkeys</code> command.
             </p>
           </div>
           <div>
             <ul class="downloads">
               <li>
-                <strong>macOS</strong><code>ks-macos</code>
-                <a class="button main" aria-label="Download for macOS" href="https://github.com/sauravniraula/ks/releases/latest/download/ks-macos.tar.gz">Download</a>
+                <strong>macOS</strong><code>mcpkeys-macos</code>
+                <a class="button main" aria-label="Download for macOS" href="https://github.com/sauravniraula/mcpkeys/releases/latest/download/mcpkeys-macos.tar.gz">Download</a>
               </li>
               <li>
-                <strong>Linux</strong><code>ks-linux-x86_64</code>
-                <a class="button" aria-label="Download for Linux" href="https://github.com/sauravniraula/ks/releases/latest/download/ks-linux-x86_64.tar.gz">Download</a>
+                <strong>Linux</strong><code>mcpkeys-linux-x86_64</code>
+                <a class="button" aria-label="Download for Linux" href="https://github.com/sauravniraula/mcpkeys/releases/latest/download/mcpkeys-linux-x86_64.tar.gz">Download</a>
               </li>
               <li>
-                <strong>Windows</strong><code>ks-windows-x86_64</code>
-                <a class="button" aria-label="Download for Windows" href="https://github.com/sauravniraula/ks/releases/latest/download/ks-windows-x86_64.zip">Download</a>
+                <strong>Windows</strong><code>mcpkeys-windows-x86_64</code>
+                <a class="button" aria-label="Download for Windows" href="https://github.com/sauravniraula/mcpkeys/releases/latest/download/mcpkeys-windows-x86_64.zip">Download</a>
               </li>
             </ul>
             <div class="wide-only">
               <h3>Or build it from source</h3>
-              <pre class="terminal"><b>git clone https://github.com/sauravniraula/ks.git
-cd ks
+              <pre class="terminal"><b>git clone https://github.com/sauravniraula/mcpkeys.git
+cd mcpkeys
 ./scripts/install-local.sh</b></pre>
             </div>
           </div>
@@ -176,11 +176,11 @@ cd ks
     </main>
 
     <footer class="wrap">
-      <span class="name"><svg class="mark" aria-hidden="true"><use href="icons.svg#mark" /></svg>KS</span>
+      <span class="name"><svg class="mark" aria-hidden="true"><use href="icons.svg#mark" /></svg>MCPKeys</span>
       <nav aria-label="Footer">
-        <a href="https://github.com/sauravniraula/ks">GitHub</a>
-        <a href="https://github.com/sauravniraula/ks/releases">Releases</a>
-        <a href="https://github.com/sauravniraula/ks/blob/main/LICENSE">License</a>
+        <a href="https://github.com/sauravniraula/mcpkeys">GitHub</a>
+        <a href="https://github.com/sauravniraula/mcpkeys/releases">Releases</a>
+        <a href="https://github.com/sauravniraula/mcpkeys/blob/main/LICENSE">License</a>
       </nav>
     </footer>
   </body>

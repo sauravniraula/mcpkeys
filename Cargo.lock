@@ -2238,33 +2238,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ks"
-version = "0.1.5"
-dependencies = [
- "anyhow",
- "arboard",
- "argon2",
- "axum",
- "base64 0.22.1",
- "chacha20poly1305",
- "chrono",
- "clap",
- "dirs 5.0.1",
- "jsonwebtoken",
- "rand_core 0.6.4",
- "rmcp",
- "rpassword",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tokio",
- "tower",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2393,6 +2366,33 @@ name = "matchit"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
+
+[[package]]
+name = "mcpkeys"
+version = "0.1.5"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "argon2",
+ "axum",
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "chrono",
+ "clap",
+ "dirs 5.0.1",
+ "jsonwebtoken",
+ "rand_core 0.6.4",
+ "rmcp",
+ "rpassword",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tokio",
+ "tower",
+]
 
 [[package]]
 name = "memchr"

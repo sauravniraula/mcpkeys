@@ -24,16 +24,16 @@ jobs:
         include:
           - name: linux-x86_64
             os: ubuntu-latest
-            binary: ks
-            archive: ks-linux-x86_64
+            binary: mcpkeys
+            archive: mcpkeys-linux-x86_64
           - name: macos
             os: macos-latest
-            binary: ks
-            archive: ks-macos
+            binary: mcpkeys
+            archive: mcpkeys-macos
           - name: windows-x86_64
             os: windows-latest
-            binary: ks.exe
-            archive: ks-windows-x86_64
+            binary: mcpkeys.exe
+            archive: mcpkeys-windows-x86_64
 
     steps:
       - name: Checkout

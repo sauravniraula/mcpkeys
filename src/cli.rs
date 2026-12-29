@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use rpassword::prompt_password;
 
 #[derive(Parser)]
-#[command(name = "ks")]
+#[command(name = "mcpkeys")]
 #[command(version)]
 #[command(about = "Encrypted desktop and CLI key store")]
 pub struct Cli {
@@ -186,7 +186,7 @@ fn read_password(prompt: &str, password_env: Option<&str>) -> Result<String> {
     if let Some(name) = password_env {
         return std::env::var(name).with_context(|| format!("{name} is not set"));
     }
-    if let Ok(password) = std::env::var("KS_PASSWORD") {
+    if let Some(password) = session::password_from_env()? {
         return Ok(password);
     }
     prompt_password(prompt).context("failed to read password")
@@ -204,7 +204,7 @@ fn logout() -> Result<()> {
 fn status() -> Result<()> {
     let store = VaultStore::new()?;
     if !store.exists() {
-        println!("No vault exists yet. Run `ks login` or open `ks app` to create one.");
+        println!("No vault exists yet. Run `mcpkeys login` or open `mcpkeys app` to create one.");
         return Ok(());
     }
 
@@ -344,7 +344,7 @@ fn manage_biometric(command: BiometricCommand) -> Result<()> {
     match command {
         BiometricCommand::Enable { password_env } => {
             if !store.exists() {
-                return Err(anyhow!("no vault exists yet; run `ks login` first"));
+                return Err(anyhow!("no vault exists yet; run `mcpkeys login` first"));
             }
             if !biometric::available() {
                 return Err(anyhow!("Touch ID is not available on this device"));
@@ -403,12 +403,12 @@ mod tests {
 
     #[test]
     fn group_flag_before_list_is_accepted() {
-        assert!(Cli::try_parse_from(["ks", "-g", "work", "list"]).is_ok());
+        assert!(Cli::try_parse_from(["mcpkeys", "-g", "work", "list"]).is_ok());
     }
 
     #[test]
     fn switch_positional_does_not_set_global_group_flag() {
-        let args = Cli::try_parse_from(["ks", "switch", "work"]).unwrap();
+        let args = Cli::try_parse_from(["mcpkeys", "switch", "work"]).unwrap();
         assert!(args.selected_group.is_none());
     }
 
@@ -445,8 +445,8 @@ mod tests {
     #[test]
     fn search_accepts_query_with_group_before_or_after_command() {
         for args in [
-            ["ks", "-g", "work", "search", "api"],
-            ["ks", "search", "api", "-g", "work"],
+            ["mcpkeys", "-g", "work", "search", "api"],
+            ["mcpkeys", "search", "api", "-g", "work"],
         ] {
             assert!(Cli::try_parse_from(args).is_ok());
         }
@@ -467,6 +467,6 @@ mod tests {
 
     #[test]
     fn mcp_server_command_accepts_port() {
-        assert!(Cli::try_parse_from(["ks", "start-mcp-server", "--port", "8989"]).is_ok());
+        assert!(Cli::try_parse_from(["mcpkeys", "start-mcp-server", "--port", "8989"]).is_ok());
     }
 }

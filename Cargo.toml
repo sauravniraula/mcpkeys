@@ -1,12 +1,12 @@
 [package]
-name = "ks"
+name = "mcpkeys"
 version = "0.1.5"
 edition = "2021"
 license = "Apache-2.0"
-default-run = "ks"
+default-run = "mcpkeys"
 
 [[bin]]
-name = "ks"
+name = "mcpkeys"
 path = "src/main.rs"
 
 [dependencies]

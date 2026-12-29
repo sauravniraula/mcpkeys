@@ -128,7 +128,7 @@ function renderLogin() {
       el(
         "p",
         { className: "notice" },
-        "KS can’t reset this password. If you lose it, the secrets in this vault are gone.",
+        "MCPKeys can’t reset this password. If you lose it, the secrets in this vault are gone.",
       ),
       error,
       el("button", { className: "primary large" }, "Create vault"),
@@ -228,7 +228,7 @@ function renderSidebar() {
     icon("plus"),
   );
   $("sidebar").replaceChildren(
-    el("div", { className: "brand" }, icon("mark"), "KS"),
+    el("div", { className: "brand" }, icon("mark"), "MCPKeys"),
     el("div", { className: "groups-heading" }, el("span", {}, "Groups"), add),
     list,
     el(
@@ -328,7 +328,7 @@ function touchIdOffer() {
       "div",
       {},
       el("strong", {}, "Unlock with your fingerprint next time?"),
-      el("p", {}, "KS never sees your fingerprint. Your Mac checks it and says yes or no."),
+      el("p", {}, "MCPKeys never sees your fingerprint. Your Mac checks it and says yes or no."),
     ),
     button("Not now", "quiet-button", () => act("decline_biometric")),
     button("Turn on Touch ID", "primary", () => act("set_biometric", { enabled: true })),
@@ -546,7 +546,7 @@ function secretDetails() {
         "section",
         {},
         el("h3", {}, "In the terminal"),
-        el("div", { className: "code" }, `ks get ${quoted}`),
+        el("div", { className: "code" }, `mcpkeys get ${quoted}`),
       ),
     ),
     el(
@@ -708,7 +708,7 @@ function settingsPane() {
     ),
     setting(
       "Vault password",
-      "KS can’t reset it for you.",
+      "MCPKeys can’t reset it for you.",
       button("Change password", "secondary", changePassword),
     ),
     setting(
@@ -745,7 +745,7 @@ function connectionsPane() {
     `MCP server is ${server.on ? "on" : "off"}`,
     server.error
       ? `It could not start: ${server.error}.`
-      : "Only apps on this computer can reach it. Locking KS turns it off.",
+      : "Only apps on this computer can reach it. Locking MCPKeys turns it off.",
     switchButton("MCP server", server.on, () => act("set_mcp_server", { enabled: !server.on })),
   );
   status.classList.add("server");
@@ -775,9 +775,9 @@ function connectionsPane() {
           ),
           address,
           el("h3", {}, "In Claude Code, run"),
-          code(`claude mcp add --transport http ks ${server.address}`),
+          code(`claude mcp add --transport http mcpkeys ${server.address}`),
           el("h3", {}, "In Cursor, add to mcp.json"),
-          code(`"ks": { "url": "${server.address}" }`),
+          code(`"mcpkeys": { "url": "${server.address}" }`),
         )
       : el(
           "div",

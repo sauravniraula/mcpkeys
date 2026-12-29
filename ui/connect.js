@@ -10,7 +10,7 @@ async function send(path, body) {
     body: body && JSON.stringify(body),
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.message ?? "KS did not answer. Try again.");
+  if (!response.ok) throw new Error(result.message ?? "MCPKeys did not answer. Try again.");
   return result;
 }
 
@@ -41,7 +41,7 @@ async function deliver(redirect) {
 }
 
 function show(title, subtitle, caution, ...content) {
-  document.title = `${title} | KS`;
+  document.title = `${title} | MCPKeys`;
   $("title").textContent = title;
   $("subtitle").textContent = subtitle;
   $("caution").textContent = caution;
@@ -143,7 +143,7 @@ function showResult({ stage, name = "the app", permissions, expires_at: end }) {
       el(
         "p",
         { className: "muted after" },
-        "Change or remove this access under Connections in KS.",
+        "Change or remove this access under Connections in MCPKeys.",
       ),
     );
     return;
@@ -158,11 +158,11 @@ function showResult({ stage, name = "the app", permissions, expires_at: end }) {
     "",
     el("h2", {}, "To try again"),
     line("1", `Close this tab and go back to ${name}.`, "line step"),
-    line("2", "Connect to KS again. A new page opens here.", "line step"),
+    line("2", "Connect to MCPKeys again. A new page opens here.", "line step"),
   );
 }
 
-$("footer").append(icon("mark"), "KS on this computer");
+$("footer").append(icon("mark"), "MCPKeys on this computer");
 send("state")
   .then((request) => (request.stage === "asking" ? showAsking(request) : showResult(request)))
   .catch(() => showResult({ stage: "expired" }));

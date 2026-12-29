@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_NAME="KS"
-APP_ID="ks"
-BIN_NAME="ks"
+APP_NAME="MCPKeys"
+APP_ID="mcpkeys"
+BIN_NAME="mcpkeys"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_PATH="$SCRIPT_DIR/$BIN_NAME"
@@ -26,10 +26,35 @@ require_release_files() {
     [ -f "$ICON_PNG" ] || fail "missing icon.png next to install.sh"
 }
 
+# MCPKeys used to be called KS. Keep its `ks` command working after an upgrade.
+keep_old_command() {
+    local old_link="$1/ks" old_binary="$2" new_binary="$3"
+
+    if [ -L "$old_link" ] && [ "$(readlink "$old_link")" = "$old_binary" ]; then
+        ln -sf "$new_binary" "$old_link"
+    fi
+}
+
+remove_old_linux_install() {
+    local xdg_data="$1"
+
+    rm -f "$xdg_data/applications/ks.desktop" "$xdg_data/icons/hicolor/256x256/apps/ks.png"
+    rm -f "$xdg_data/ks/ks" "$xdg_data/ks/uninstall.sh"
+    rmdir "$xdg_data/ks" 2>/dev/null || true
+}
+
+remove_old_macos_install() {
+    local old_app="$HOME/Applications/KS.app"
+
+    if grep -qs "local.rust-keystore.ks" "$old_app/Contents/Info.plist"; then
+        rm -rf "$old_app"
+    fi
+}
+
 install_linux() {
     local xdg_data="${XDG_DATA_HOME:-$HOME/.local/share}"
-    local install_dir="${KS_INSTALL_DIR:-$xdg_data/ks}"
-    local bin_dir="${KS_BIN_DIR:-$HOME/.local/bin}"
+    local install_dir="${MCPKEYS_INSTALL_DIR:-$xdg_data/$APP_ID}"
+    local bin_dir="${MCPKEYS_BIN_DIR:-$HOME/.local/bin}"
     local applications_dir="$xdg_data/applications"
     local icons_dir="$xdg_data/icons/hicolor/256x256/apps"
     local desktop_file="$applications_dir/$APP_ID.desktop"
@@ -55,6 +80,11 @@ Categories=Utility;Security;
 StartupNotify=true
 EOF_DESKTOP
     chmod 644 "$desktop_file"
+
+    if [ -z "${MCPKEYS_INSTALL_DIR:-}" ]; then
+        keep_old_command "$bin_dir" "$xdg_data/ks/ks" "$install_dir/$BIN_NAME"
+        remove_old_linux_install "$xdg_data"
+    fi
 
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database "$applications_dir" >/dev/null 2>&1 || true
@@ -102,11 +132,11 @@ create_macos_icon() {
 }
 
 install_macos() {
-    local app_dir="${KS_APP_DIR:-$HOME/Applications/$APP_NAME.app}"
+    local app_dir="${MCPKEYS_APP_DIR:-$HOME/Applications/$APP_NAME.app}"
     local contents_dir="$app_dir/Contents"
     local macos_dir="$contents_dir/MacOS"
     local resources_dir="$contents_dir/Resources"
-    local bin_dir="${KS_BIN_DIR:-$HOME/.local/bin}"
+    local bin_dir="${MCPKEYS_BIN_DIR:-$HOME/.local/bin}"
 
     mkdir -p "$macos_dir" "$resources_dir" "$bin_dir"
     cp "$BIN_PATH" "$macos_dir/$BIN_NAME"
@@ -125,7 +155,7 @@ install_macos() {
     <key>CFBundleDisplayName</key>
     <string>$APP_NAME</string>
     <key>CFBundleIdentifier</key>
-    <string>local.rust-keystore.ks</string>
+    <string>com.sauravniraula.mcpkeys</string>
     <key>CFBundleExecutable</key>
     <string>$BIN_NAME</string>
     <key>CFBundleIconFile</key>
@@ -143,6 +173,11 @@ EOF_PLIST
     touch "$app_dir"
     if command -v codesign >/dev/null 2>&1; then
         codesign --force --deep --sign - "$app_dir" >/dev/null 2>&1 || true
+    fi
+
+    if [ -z "${MCPKEYS_APP_DIR:-}" ]; then
+        keep_old_command "$bin_dir" "$HOME/Applications/KS.app/Contents/MacOS/ks" "$macos_dir/$BIN_NAME"
+        remove_old_macos_install
     fi
 
     printf '%s installed.\n' "$APP_NAME"

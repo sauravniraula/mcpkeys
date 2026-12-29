@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_NAME="KS"
-BIN_NAME="ks"
+APP_NAME="MCPKeys"
+BIN_NAME="mcpkeys"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-STAGE_DIR="$REPO_DIR/target/release/ks-install"
+STAGE_DIR="$REPO_DIR/target/release/mcpkeys-install"
 
 usage() {
     cat <<EOF_USAGE
@@ -15,17 +15,17 @@ Usage: scripts/install-local.sh [--cli-only]
 Build and install $APP_NAME from this source checkout.
 
 Options:
-  --cli-only    Install only the $BIN_NAME command to KS_BIN_DIR or ~/.local/bin.
+  --cli-only    Install only the $BIN_NAME command to MCPKEYS_BIN_DIR or ~/.local/bin.
 
 Environment:
-  KS_BIN_DIR      Directory for the $BIN_NAME command symlink or binary.
-  KS_APP_DIR      macOS .app install path when installing the desktop app.
-  KS_INSTALL_DIR  Linux app install path.
+  MCPKEYS_BIN_DIR      Directory for the $BIN_NAME command symlink or binary.
+  MCPKEYS_APP_DIR      macOS .app install path when installing the desktop app.
+  MCPKEYS_INSTALL_DIR  Linux app install path.
 EOF_USAGE
 }
 
 install_cli_only() {
-    local bin_dir="${KS_BIN_DIR:-$HOME/.local/bin}"
+    local bin_dir="${MCPKEYS_BIN_DIR:-$HOME/.local/bin}"
 
     mkdir -p "$bin_dir"
     cp "$REPO_DIR/target/release/$BIN_NAME" "$bin_dir/$BIN_NAME"
