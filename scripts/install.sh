@@ -139,8 +139,10 @@ install_macos() {
     local bin_dir="${MCPKEYS_BIN_DIR:-$HOME/.local/bin}"
 
     mkdir -p "$macos_dir" "$resources_dir" "$bin_dir"
-    cp "$BIN_PATH" "$macos_dir/$BIN_NAME"
-    chmod 755 "$macos_dir/$BIN_NAME"
+    # macOS ends a running app whose file is written over, so swap the file.
+    cp "$BIN_PATH" "$macos_dir/$BIN_NAME.new"
+    chmod 755 "$macos_dir/$BIN_NAME.new"
+    mv -f "$macos_dir/$BIN_NAME.new" "$macos_dir/$BIN_NAME"
     create_macos_icon "$resources_dir"
     [ -f "$SCRIPT_DIR/uninstall.sh" ] && cp "$SCRIPT_DIR/uninstall.sh" "$resources_dir/uninstall.sh"
     ln -sf "$macos_dir/$BIN_NAME" "$bin_dir/$BIN_NAME"
@@ -182,6 +184,9 @@ EOF_PLIST
 
     printf '%s installed.\n' "$APP_NAME"
     printf 'Application bundle: %s\n' "$app_dir"
+    if pgrep -f "^$macos_dir/$BIN_NAME" >/dev/null 2>&1; then
+        printf '%s is running. Quit it and open it again to use this version.\n' "$APP_NAME"
+    fi
     printf 'Binary: %s\n' "$macos_dir/$BIN_NAME"
 }
 
