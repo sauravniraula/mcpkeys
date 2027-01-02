@@ -1,5 +1,6 @@
 //! Local, stateless MCP endpoint. A token is validated against the current vault
-//! on *every HTTP request*, not merely on initialize or on a tool call.
+//! on *every HTTP request*, not merely on initialize or on a tool call. While
+//! the vault is locked no token can be validated, and no tool does anything.
 use crate::api_keys::{now, Access};
 use crate::biometric;
 use crate::connections::{authenticate, Caller, Permissions};
@@ -91,13 +92,19 @@ impl ServerState {
     }
 }
 
+enum Denied {
+    /// The token cannot be checked until the user unlocks the vault.
+    Locked,
+    Unauthorized,
+}
+
 fn authenticate_request(
     headers: &HeaderMap,
     state: &ServerState,
-) -> Result<(UnlockedVault, Caller)> {
-    let token = bearer(headers).context("missing bearer token")?;
-    let vault = state.vault.read()?;
-    let caller = authenticate(token, vault.data())?;
+) -> Result<(UnlockedVault, Caller), Denied> {
+    let token = bearer(headers).ok_or(Denied::Unauthorized)?;
+    let vault = state.vault.read().map_err(|_| Denied::Locked)?;
+    let caller = authenticate(token, vault.data()).map_err(|_| Denied::Unauthorized)?;
     Ok((vault, caller))
 }
 
@@ -108,14 +115,20 @@ async fn require_bearer(
 ) -> Response {
     // Fail closed for *all* requests including initialize, notifications, GET,
     // and tools/list. Never include the token or vault error in an HTTP response.
-    let Ok((_, caller)) = authenticate_request(request.headers(), &state) else {
-        let challenge = format!(
-            "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",
-            base_url(request.headers())
-        );
-        return (StatusCode::UNAUTHORIZED, [(WWW_AUTHENTICATE, challenge)]).into_response();
-    };
-    remember_use(&state, &caller);
+    match authenticate_request(request.headers(), &state) {
+        Ok((_, caller)) => remember_use(&state, &caller),
+        // Refusing here would make apps drop a good token or give up on the
+        // server. Without the vault they only get the fixed list of tools:
+        // every tool checks the token again and says that the vault is locked.
+        Err(Denied::Locked) => {}
+        Err(Denied::Unauthorized) => {
+            let challenge = format!(
+                "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",
+                base_url(request.headers())
+            );
+            return (StatusCode::UNAUTHORIZED, [(WWW_AUTHENTICATE, challenge)]).into_response();
+        }
+    }
     next.run(request).await
 }
 
@@ -197,7 +210,12 @@ impl VaultTools {
         &self,
         parts: &axum::http::request::Parts,
     ) -> Result<(UnlockedVault, Caller), ErrorData> {
-        authenticate_request(&parts.headers, &self.state).map_err(|_| tool_error("Unauthorized"))
+        authenticate_request(&parts.headers, &self.state).map_err(|denied| match denied {
+            Denied::Locked => {
+                tool_error("MCPKeys is locked. Ask the user to unlock it, then try again.")
+            }
+            Denied::Unauthorized => tool_error("Unauthorized"),
+        })
     }
 
     /// Access is checked again on the vault that gets saved, because it may
@@ -371,8 +389,9 @@ pub struct McpServer {
 }
 
 impl McpServer {
-    /// Listen on this computer only. The vault key is retained only in process
-    /// memory; every request opens the *current* encrypted vault file.
+    /// Listen on this computer only, also while the vault is locked. The vault
+    /// key is retained only in process memory; every request opens the *current*
+    /// encrypted vault file.
     pub fn start(vault: LiveVault, port: u16, notify: Notify) -> Result<Self> {
         let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
             .with_context(|| format!("port {port} is already in use"))?;
@@ -567,6 +586,44 @@ mod tests {
 
         vault.delete_api_key(&read_id).unwrap();
         let (status, _) = call_http(&state, &read_token, "tools/list", serde_json::json!({})).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn a_locked_vault_keeps_apps_connected_but_opens_nothing() {
+        let test = test_server();
+        let mut vault = test.vault();
+        vault.set_in_group("default", "KEY", "hidden").unwrap();
+        let (_, token) = vault
+            .create_api_key("writer", key(&[("default", Access::ReadWrite)]), None)
+            .unwrap();
+        let state = &test.state;
+        let secret = serde_json::json!({"group":"default","key":"KEY","value":"new","query":"K"});
+        let call = |tool: &str| serde_json::json!({ "name": tool, "arguments": secret });
+        state.vault.lock();
+
+        let (status, tools) = call_http(state, &token, "tools/list", serde_json::json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        for tool in tools["result"]["tools"].as_array().unwrap() {
+            // A made-up token learns nothing either, not even that it is wrong.
+            for token in [token.as_str(), "made-up"] {
+                let name = tool["name"].as_str().unwrap();
+                let (status, answer) = call_http(state, token, "tools/call", call(name)).await;
+                assert_eq!(status, StatusCode::OK);
+                let message = answer["error"]["message"].as_str().unwrap();
+                assert!(
+                    message.starts_with("MCPKeys is locked."),
+                    "{name}: {answer}"
+                );
+            }
+        }
+        let (status, _) = call_http(state, "", "tools/list", serde_json::json!({})).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        state.vault.open(&vault);
+        let (_, value) = call_http(state, &token, "tools/call", call("get_secret")).await;
+        assert_eq!(value["result"]["content"][0]["text"], "hidden");
+        let (status, _) = call_http(state, "made-up", "tools/list", serde_json::json!({})).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 

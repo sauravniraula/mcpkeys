@@ -14,7 +14,7 @@ use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 const APP_DIR: &str = "rust_keystore";
 const VAULT_FILE: &str = "vault.json";
@@ -208,22 +208,46 @@ impl Clone for VaultStore {
     }
 }
 
-/// A vault that was unlocked once and stays open. Every use reads the current
-/// file, so the desktop app and the MCP server see each other's changes.
+/// A vault that stays open from unlocking to locking. Every use reads the
+/// current file, so the desktop app and the MCP server see each other's
+/// changes. Clones share the key, so locking one locks them all.
 #[derive(Clone)]
 pub struct LiveVault {
     store: VaultStore,
-    key: Arc<Mutex<VaultKey>>,
+    /// `None` while locked.
+    key: Arc<Mutex<Option<VaultKey>>>,
     writes: Arc<Mutex<()>>,
 }
 
 impl LiveVault {
     pub fn new(vault: &UnlockedVault) -> Self {
+        let live = Self::locked(vault.store.clone());
+        live.open(vault);
+        live
+    }
+
+    pub fn locked(store: VaultStore) -> Self {
         Self {
-            store: vault.store.clone(),
-            key: Arc::new(Mutex::new(vault.key)),
+            store,
+            key: Arc::default(),
             writes: Arc::default(),
         }
+    }
+
+    pub fn open(&self, vault: &UnlockedVault) {
+        *self.key() = Some(vault.key);
+    }
+
+    pub fn lock(&self) {
+        *self.key() = None;
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.key().is_none()
+    }
+
+    fn key(&self) -> MutexGuard<'_, Option<VaultKey>> {
+        self.key.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn store(&self) -> &VaultStore {
@@ -231,8 +255,9 @@ impl LiveVault {
     }
 
     pub fn read(&self) -> Result<UnlockedVault> {
-        let key = *self.key.lock().unwrap_or_else(PoisonError::into_inner);
-        self.store.unlock_with_key(key)
+        let key = *self.key();
+        self.store
+            .unlock_with_key(key.ok_or_else(|| anyhow!("vault is locked"))?)
     }
 
     /// Change the vault. Changes from this process wait for each other.
@@ -240,8 +265,10 @@ impl LiveVault {
         let _guard = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
         let mut vault = self.read()?;
         let result = change(&mut vault);
-        // Follow a password change.
-        *self.key.lock().unwrap_or_else(PoisonError::into_inner) = vault.key;
+        // Follow a password change, unless the vault was locked meanwhile.
+        if let Some(key) = self.key().as_mut() {
+            *key = vault.key;
+        }
         result
     }
 }
@@ -809,6 +836,26 @@ pub fn set_private_file_permissions(_path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locking_during_a_change_keeps_the_vault_locked() {
+        let store = VaultStore::for_test(
+            std::env::temp_dir().join(format!("ks-lock-test-{}.json", api_keys::new_id())),
+        );
+        let live = LiveVault::new(&store.create("test-only-password").unwrap());
+        let other = live.clone();
+        live.update(|vault| {
+            other.lock();
+            vault.set("KEY", "value")
+        })
+        .unwrap();
+        assert!(live.is_locked());
+        assert!(live.read().is_err());
+        assert!(live.update(|_| Ok(())).is_err());
+        live.open(&store.unlock("test-only-password").unwrap());
+        assert_eq!(other.read().unwrap().get("KEY").unwrap().unwrap(), "value");
+        fs::remove_file(&store.path).unwrap();
+    }
 
     #[test]
     fn old_group_name_reused_after_rename_does_not_restore_key_access() {
