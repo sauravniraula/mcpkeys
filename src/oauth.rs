@@ -196,6 +196,7 @@ async fn register(
             })),
         )
             .into_response(),
+        Err(_) if server.vault.is_locked() => locked(),
         Err(_) => server_error(),
     }
 }
@@ -292,6 +293,7 @@ async fn authorize(
     // Until the app and its address are known, errors must not be redirected.
     let client = match read_client(&server, &query.client_id) {
         Ok(client) => client,
+        Err(_) if server.vault.is_locked() => return locked(),
         Err(_) => {
             return (
                 StatusCode::BAD_REQUEST,
@@ -701,6 +703,17 @@ fn oauth_error(error: &str, description: &str) -> Response {
         .into_response()
 }
 
+/// Apps show this text, and so does the browser. Loading the page again after
+/// unlocking continues the sign-in.
+fn locked() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [(header::CACHE_CONTROL, "no-store")],
+        "MCPKeys is locked. Unlock it, then try again.",
+    )
+        .into_response()
+}
+
 fn server_error() -> Response {
     (
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -901,6 +914,34 @@ mod tests {
             .update(|vault| vault.remove_connection(&id))
             .unwrap();
         assert_eq!(browser.list_tools(token).await.0, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn signing_in_waits_until_the_vault_is_unlocked() {
+        let test = test_server();
+        let browser = Browser {
+            server: test.state.clone(),
+        };
+        let client = browser.register().await;
+        let page = browser.authorize(&client).await;
+        let vault = test.vault();
+        test.state.vault.lock();
+
+        let registration = json!({ "redirect_uris": [CALLBACK] });
+        let (status, _, _) = browser.post("/register", registration).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        let uri = authorize_uri(&client, CALLBACK, &hash(VERIFIER));
+        let (status, _, _) = browser.send("GET", &uri, &[], String::new()).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        // The password approves a request but does not unlock the vault.
+        let (status, _) = browser.approve(&page, "password").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(test.state.vault.is_locked());
+
+        test.state.vault.open(&vault);
+        browser.authorize(&client).await;
+        let (status, _) = browser.approve(&page, "password").await;
+        assert_eq!(status, StatusCode::OK);
     }
 
     #[tokio::test]

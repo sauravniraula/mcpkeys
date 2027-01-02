@@ -28,7 +28,7 @@ const MIN_WINDOW_SIZE: [f64; 2] = [900.0, 600.0];
 
 struct AppState {
     store: VaultStore,
-    vault: Mutex<Option<LiveVault>>,
+    vault: LiveVault,
     server: Mutex<Option<McpServer>>,
     /// Why the MCP server could not start.
     server_error: Mutex<Option<String>>,
@@ -44,7 +44,7 @@ struct AppState {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Settings {
-    /// Whether unlocking the vault also starts the MCP server.
+    /// Whether the MCP server runs while the app does, even when locked.
     mcp_server: bool,
     appearance: Appearance,
     /// The user answered "Not now" to the Touch ID offer.
@@ -202,6 +202,7 @@ pub fn run(at_login: bool) -> Result<()> {
                 .build()?;
             #[cfg(target_os = "macos")]
             restore_always_running(app.handle(), at_login);
+            app.state::<AppState>().restore_server();
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -330,8 +331,8 @@ impl AppState {
             .and_then(|content| serde_json::from_str(&content).ok())
             .unwrap_or_default();
         Self {
+            vault: LiveVault::locked(store.clone()),
             store,
-            vault: Mutex::new(None),
             server: Mutex::new(None),
             server_error: Mutex::new(None),
             server_port,
@@ -342,14 +343,8 @@ impl AppState {
         }
     }
 
-    fn vault(&self) -> Result<LiveVault> {
-        lock(&self.vault)
-            .clone()
-            .ok_or_else(|| anyhow!("vault is locked"))
-    }
-
     fn update<T>(&self, change: impl FnOnce(&mut UnlockedVault) -> Result<T>) -> Result<T> {
-        self.vault()?.update(change)
+        self.vault.update(change)
     }
 
     fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<()> {
@@ -364,26 +359,31 @@ impl AppState {
     }
 
     fn open(&self, vault: &UnlockedVault) {
-        *lock(&self.vault) = Some(LiveVault::new(vault));
+        self.vault.open(vault);
+        // Try again if it could not start before.
+        self.restore_server();
+    }
+
+    /// The server shares the vault, so it loses the key too. It keeps running
+    /// and tells apps that the vault is locked.
+    fn lock_vault(&self) {
+        self.vault.lock();
+        *lock(&self.chosen_file) = None;
+    }
+
+    fn restore_server(&self) {
         if lock(&self.settings).mcp_server {
             self.start_server();
         }
     }
 
-    /// Locking also stops the server, which would otherwise keep the key.
-    fn lock_vault(&self) {
-        *lock(&self.server) = None;
-        *lock(&self.server_error) = None;
-        *lock(&self.vault) = None;
-        *lock(&self.chosen_file) = None;
-    }
-
     fn start_server(&self) {
         let mut server = lock(&self.server);
-        *server = None;
-        let started = self
-            .vault()
-            .and_then(|vault| McpServer::start(vault, self.server_port, Arc::new(|_: &str| {})));
+        if server.is_some() {
+            return;
+        }
+        let started =
+            McpServer::start(self.vault.clone(), self.server_port, Arc::new(|_: &str| {}));
         *lock(&self.server_error) = match started {
             Ok(started) => {
                 *server = Some(started);
@@ -411,7 +411,7 @@ impl AppState {
     }
 
     fn secret(&self, group: &str, key: &str) -> Result<String> {
-        self.vault()?
+        self.vault
             .read()?
             .get_in_group(group, key)?
             .map(str::to_string)
@@ -442,7 +442,7 @@ impl AppState {
             }
             Request::UnlockBiometric => self.open(&biometric::unlock(&self.store)?),
             Request::SetBiometric { enabled: true } => {
-                biometric::enable(&self.store, self.vault()?.read()?.key())?;
+                biometric::enable(&self.store, self.vault.read()?.key())?;
             }
             Request::SetBiometric { enabled: false } => {
                 biometric::disable(&self.store)?;
@@ -454,7 +454,7 @@ impl AppState {
                 self.change_settings(|settings| settings.appearance = appearance)?;
             }
             Request::SetMcpServer { enabled } => {
-                self.vault()?;
+                self.vault.read()?;
                 self.change_settings(|settings| settings.mcp_server = enabled)?;
                 if enabled {
                     self.start_server();
@@ -523,7 +523,7 @@ impl AppState {
             }
             Request::Export { password } => {
                 let path = self.chosen_file()?;
-                self.vault()?.read()?.export_to_path(&path, &password)?;
+                self.vault.read()?.export_to_path(&path, &password)?;
                 return Ok(json!(format!("Exported to {}", path.display())));
             }
             Request::Import { password } => {
@@ -565,8 +565,8 @@ impl AppState {
     /// Everything the UI lists. Secret values are only sent by `GetSecret`.
     fn view(&self) -> Value {
         // Someone else may have changed the password or removed the vault.
-        let vault = self.vault().ok().and_then(|vault| vault.read().ok());
-        if vault.is_none() && lock(&self.vault).is_some() {
+        let vault = self.vault.read().ok();
+        if vault.is_none() && !self.vault.is_locked() {
             self.lock_vault();
         }
         let vault = vault.map(|vault| {
@@ -810,7 +810,7 @@ mod tests {
     }
 
     #[test]
-    fn the_server_runs_only_while_the_vault_is_open() {
+    fn the_server_keeps_running_while_the_vault_is_locked() {
         let app = TestApp::new();
         let port = || lock(&app.state.server).as_ref().map(|server| server.port);
         let listening = |port| std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
@@ -819,6 +819,25 @@ mod tests {
         let first = port().unwrap();
         assert!(listening(first));
         app.ok(json!({ "action": "lock" }));
+        assert!(app.state()["vault"].is_null());
+        assert_eq!(app.state()["server"]["on"], true);
+        assert!(listening(first));
+        app.ok(json!({ "action": "unlock", "password": "pw" }));
+        assert_eq!(port(), Some(first));
+
+        // The choice and the appearance survive a restart.
+        app.ok(json!({ "action": "set_appearance", "appearance": "dark" }));
+        let restarted = TestApp::start(&app.directory);
+        assert!(lock(&restarted.settings).mcp_server);
+        assert_eq!(restarted.view()["appearance"], "dark");
+
+        // After a restart it runs before the vault is unlocked.
+        restarted.restore_server();
+        assert!(restarted.view()["vault"].is_null());
+        let second = lock(&restarted.server).as_ref().unwrap().port;
+        assert!(listening(second));
+
+        app.ok(json!({ "action": "set_mcp_server", "enabled": false }));
         assert!(port().is_none());
         for _ in 0..50 {
             if !listening(first) {
@@ -827,16 +846,9 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(!listening(first));
-        app.ok(json!({ "action": "unlock", "password": "pw" }));
-        assert_eq!(app.state()["server"]["on"], true);
-
-        // The choice and the appearance survive a restart.
-        app.ok(json!({ "action": "set_appearance", "appearance": "dark" }));
         let restarted = TestApp::start(&app.directory);
-        assert!(lock(&restarted.settings).mcp_server);
-        assert_eq!(restarted.view()["appearance"], "dark");
-        app.ok(json!({ "action": "set_mcp_server", "enabled": false }));
-        assert!(port().is_none());
+        restarted.restore_server();
+        assert!(lock(&restarted.server).is_none());
     }
 
     #[test]

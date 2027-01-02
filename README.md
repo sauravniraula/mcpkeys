@@ -18,7 +18,7 @@ mcpkeys app
 
 The desktop app can create or unlock the vault, manage groups, search all secrets, add, edit, move and delete them, and connect AI agents. It follows the light or dark appearance of your system unless you choose one under Settings.
 
-On macOS, turn on **Always running** under Settings to open MCPKeys at login and keep it in the menu bar when you close the window, so connected apps can reach it. The vault stays open while the app runs in the background; lock it from the menu bar. MCPKeys always starts locked, so unlock it once after each login.
+On macOS, turn on **Always running** under Settings to open MCPKeys at login and keep it in the menu bar when you close the window, so connected apps can reach it. The vault stays open while the app runs in the background; lock it from the menu bar. MCPKeys always starts locked: the MCP server is already running, but apps can use secrets only after you unlock it once.
 
 ### Desktop View
 
@@ -213,7 +213,7 @@ Use `mcpkeys --help` or `mcpkeys <command> --help` for the latest command help.
 
 ## Connecting AI Agents
 
-MCPKeys has a local MCP server, so an AI agent such as Claude Code or Cursor can use the secrets you choose. Turn it on under Connections in the desktop app. It runs while the vault is unlocked, and MCPKeys remembers the choice. You can also run it from a terminal without the app:
+MCPKeys has a local MCP server, so an AI agent such as Claude Code or Cursor can use the secrets you choose. Turn it on under Connections in the desktop app. It runs for as long as the app does, and MCPKeys remembers the choice. While the vault is locked, apps stay connected but every tool answers that MCPKeys is locked; unlock it and they can go on. Connecting a new app needs an unlocked vault. You can also run it from a terminal without the app:
 
 ```sh
 mcpkeys start-mcp-server
@@ -240,7 +240,8 @@ What to know about security:
 
 - The server listens on `127.0.0.1` only, checks the token and the group on every request, and stores only a hash of each token.
 - An app chooses its own name, so only approve a request that you just started. The Touch ID prompt repeats the name and the access.
-- While the server is on, a program on this computer can open the permission page and see your group names and how many secrets each has. It cannot see secret names or values without your approval.
+- Locking the vault removes its key from the server, so nothing can be read or changed until you unlock it.
+- While the vault is unlocked and the server is on, a program on this computer can open the permission page and see your group names and how many secrets each has. It cannot see secret names or values without your approval.
 - `mcpkeys start-mcp-server` keeps the vault key in memory. Restart it after changing the vault password.
 
 API keys created with KS 0.1.5 or older keep working until they expire or you delete them under Connections. New ones cannot be created.

@@ -754,7 +754,7 @@ function connectionsPane() {
     `MCP server is ${server.on ? "on" : "off"}`,
     server.error
       ? `It could not start: ${server.error}.`
-      : "Only apps on this computer can reach it. Locking MCPKeys turns it off.",
+      : "Only apps on this computer can reach it. It stays on while MCPKeys is locked, but apps can’t open anything until you unlock it.",
     switchButton("MCP server", server.on, () => act("set_mcp_server", { enabled: !server.on })),
   );
   status.classList.add("server");
